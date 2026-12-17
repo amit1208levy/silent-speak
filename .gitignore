@@ -16,3 +16,8 @@ xcuserdata/
 *.p12
 *.mobileprovision
 data/
+# Swift packages: local build state
+.build/
+ios/LipKit/Packages/
+ios/LipKit/Package.resolved
+*.xcodeproj/

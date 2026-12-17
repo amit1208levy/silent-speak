@@ -1,0 +1,123 @@
+import Foundation
+import MLX
+import MLXNN
+import Testing
+@testable import LipKit
+
+func fixture(_ name: String) throws -> ([String: MLXArray], [String: String]) {
+    let url = Bundle.module.url(forResource: name, withExtension: "safetensors", subdirectory: "Fixtures")!
+    return try loadArraysAndMetadata(url: url)
+}
+
+func json<T: Decodable>(_ s: String?, _: T.Type) throws -> T {
+    try JSONDecoder().decode(T.self, from: Data(s!.utf8))
+}
+
+@Suite struct TextTests {
+    @Test func normalizeMatchesPython() {
+        #expect(TextNorm.normalize("  Hello,   World! ") == "hello world")
+        #expect(TextNorm.normalize("שָׁלוֹם, עוֹלָם") == "שלום עולם")
+        #expect(TextNorm.normalize("צה\"ל ג'ירפה") == "צהל גירפה")
+        #expect(TextNorm.normalize("ok-ok") == "ok ok")
+    }
+
+    @Test func errorRates() {
+        #expect(TextNorm.cer(ref: "abc", hyp: "abd") == 1.0 / 3)
+        #expect(TextNorm.wer(ref: "a b c d", hyp: "a x c") == 0.5)
+        #expect(TextNorm.errors(ref: "", hyp: "", words: true) == (0, 1))
+    }
+
+    @Test func splitsMatchZlib() {
+        // zlib.crc32 values computed in Python
+        #expect(CRC32.of("hello") == 907_060_870)
+        #expect(CRC32.of("שלום") == 0xA098_974D)
+    }
+}
+
+@Suite struct CTCTests {
+    @Test func matchesPyTorch() throws {
+        let (a, m) = try fixture("ctc")
+        let targets = try json(m["targets"], [[Int]].self)
+        let lengths = try json(m["lengths"], [Int].self)
+        let expected = try json(m["nll"], [Float?].self)
+        let mean = try json(m["mean"], Float.self)
+        let lp = a["lp"]!
+        let tg = CTCTargets(targets: targets, inputLengths: lengths, frames: lp.dim(1))
+        let got = CTC.nll(lp, tg).asArray(Float.self)
+        for (g, e) in zip(got, expected) {
+            if let e { #expect(abs(g - e) < 1e-3, "\(g) vs \(e)") } else { #expect(g > 1e8) }
+        }
+        #expect(abs(CTC.meanLoss(lp, tg).item(Float.self) - mean) < 1e-4)
+    }
+
+    @Test func gradientsAreFinite() {
+        let lp = logSoftmax(MLXRandom.normal([2, 6, 4]), axis: -1)
+        let tg = CTCTargets(targets: [[1, 2], [3, 3, 3, 3]], inputLengths: [6, 6], frames: 6)
+        let g = grad({ (x: MLXArray) in CTC.meanLoss(logSoftmax(x, axis: -1), tg) })(lp)
+        #expect(all(isFinite(g)).item(Bool.self))
+    }
+}
+
+@Suite struct HeadTests {
+    @Test func matchesPyTorch() throws {
+        let (a, m) = try fixture("head")
+        let lengths = try json(m["lengths"], [Int].self)
+        let head = Head(outputs: Int(m["outputs"]!)!, inputSize: Int(m["input"]!)!, hiddenSize: Int(m["hidden"]!)!)
+        var weights = [String: MLXArray]()
+        for (k, v) in a where k.hasPrefix("w.") { weights[String(k.dropFirst(2))] = v }
+        try head.update(parameters: ModuleParameters.unflattened(weights), verify: .all)
+        head.train(false)
+        let y = head(a["x"]!, lengths: lengths)
+        let e = a["y"]!
+        for (b, n) in lengths.enumerated() {
+            let diff = abs(y[b, ..<n] - e[b, ..<n]).max().item(Float.self)
+            #expect(diff < 1e-4, "item \(b): max difference \(diff)")
+        }
+    }
+
+    @Test func saveAndLoadKeepTheModel() throws {
+        let head = Head(outputs: 4, inputSize: 8, hiddenSize: 4)
+        let model = PersonalModel(vocab: [" ", "a", "b"], head: head, version: 3)
+        let f = Features(frames: 5, width: 8, values: (0..<40).map { Float($0) / 40 })
+        let before = model.logProbs(f)
+        let copy = try PersonalModel.from(data: try model.toData())
+        #expect(copy.vocab == model.vocab && copy.version == 3)
+        #expect(abs(copy.logProbs(f) - before).max().item(Float.self) < 1e-6)
+    }
+}
+
+@Suite struct ScheduleTests {
+    @Test func oneCycleMatchesPyTorch() {
+        // torch OneCycleLR(max_lr=2e-3, total_steps=100, pct_start=0.15): lr and beta1 at steps 0, 14, 50 and 99
+        let s = OneCycle(maxLR: 2e-3, total: 100)
+        let expected: [(Int, Float, Float)] = [(0, 8e-5, 0.95), (14, 2e-3, 0.85), (50, 0.0012379382, 0.88810324)]
+        for (k, lr, b1) in expected {
+            let (l, b) = s.at(k)
+            #expect(abs(l - lr) < 1e-7 && abs(b - b1) < 1e-6, "step \(k): \(l) \(b)")
+        }
+        #expect(abs(s.at(99).0 - 8e-9) < 1e-12 && abs(s.at(99).1 - 0.95) < 1e-6)
+    }
+}
+
+@Suite struct TrainingTests {
+    /// A toy alphabet whose letters each have their own feature pattern: a
+    /// working trainer must learn to read it.
+    @Test func learnsAToyAlphabet() {
+        var rng = SeededRandom(seed: 7)
+        let letters = ["a", "b", "c", "d"], width = 12
+        let proto = letters.map { _ in (0..<width).map { _ in Float.random(in: -1...1, using: &rng) } }
+        func sample(_ word: String) -> Sample {
+            var v = [Float]()
+            for ch in word { let p = proto[letters.firstIndex(of: String(ch))!]; for _ in 0..<3 { v += p } }
+            return Sample(features: Features(frames: v.count / width, width: width, values: v), text: word)
+        }
+        let words = ["ab", "ba", "cd", "dc", "abc", "cab", "dab", "bad", "cad", "acd", "bcd", "dcb"]
+        let train = (0..<4).flatMap { _ in words.map(sample) }
+        let vocab = PersonalModel.buildVocab(words)
+        let (model, info) = Trainer.fit(train: train, dev: [], vocab: vocab, maxSeconds: 60, maxEpochs: 40, hiddenSize: 16)
+        let r = model.evaluate(words.map(sample), candidates: words)!
+        #expect(info.epochs >= 2)
+        #expect(r.cer < 0.2, "toy CER \(r.cer)")
+        #expect((r.sentenceAccuracy ?? 0) > 0.8)
+    }
+}
