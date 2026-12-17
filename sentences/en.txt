@@ -1,0 +1,113 @@
+# Everyday English sentences for training. One per line; lines starting with # are ignored.
+I need some water
+Thank you very much
+Good morning
+Good night
+How are you today
+I would like a cup of coffee
+I am hungry
+I am very tired
+Please open the window
+Close the door please
+Turn on the light
+Turn off the television
+What time is it now
+When are we leaving
+I do not feel well
+I have a headache
+Call the doctor
+I need help
+Everything is fine
+I love you
+Let us go home
+Where are my keys
+Where is my phone
+Call me later
+I am on my way
+I will be there in ten minutes
+Please wait for me
+I cannot hear you
+Please speak more slowly
+I do not understand
+Say that again
+Yes please
+No thank you
+Maybe tomorrow
+No problem
+Sorry
+Just a moment
+That is a great idea
+I agree with you
+I am not sure
+What do you want to eat
+Let us order pizza
+Can I have the bill
+How much does it cost
+That is too expensive
+Where is the nearest station
+When does the bus come
+Stop here please
+The weather is nice today
+I am cold
+I am hot
+It is raining outside
+I am going to sleep
+Wake me up at seven
+What is for dinner
+We need milk and bread
+I am going to the store
+Who is picking up the kids today
+I have a meeting at ten
+I will get back to you
+Send me a message
+I am working from home today
+The computer is stuck
+There is no internet
+I need a break
+How was work
+What did you do today
+Did you see the game last night
+Which movie should we watch
+Turn up the volume
+I like this song
+That is very funny
+I am happy for you
+Happy birthday
+Have a safe trip
+Good luck
+Take care
+See you soon
+I am waiting outside
+Do not forget your bag
+I forgot my wallet
+I need to take my medicine
+The dog is barking
+The fridge is empty
+Let us bake a cake
+No sugar please
+The food is delicious
+A table for two please
+Do you have a bigger size
+I will take it
+What is your phone number
+I have an exam tomorrow
+Can you help me with this
+It works now
+It does not work
+Something is broken
+There is a power cut
+Pass me the salt
+Be careful
+Stop
+That is exactly what I wanted
+I am proud of you
+You are right
+I am sorry
+We can talk about it later
+What is new
+I do not believe it
+What do you think
+I have no idea
+Let us do it
+We are ready
+We are done

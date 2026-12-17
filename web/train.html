@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Silent Speak — train on your lips</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="train.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Silent Speak <span class="dim">· Train</span></h1>
+      <p class="sub">Teach the app your lips: mouth the sentence shown, a little each time you have a free moment. It retrains itself as you go.</p>
+    </div>
+    <nav><a href="index.html">Read</a><a href="train.html" class="here">Train</a></nav>
+  </header>
+
+  <div class="profile-bar">
+    <label>Profile <select id="profile"></select></label>
+    <button id="new-profile">New profile</button>
+    <form id="new-form" class="hidden">
+      <input id="new-name" maxlength="40" placeholder="Name" dir="auto" required>
+      <select id="new-lang"><option value="he">Hebrew</option><option value="en">English</option></select>
+      <button type="submit" class="primary-sm">Create</button>
+    </form>
+  </div>
+
+  <main>
+    <section class="stage">
+      <div class="video-wrap">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div id="badge" class="badge">Starting camera…</div>
+      </div>
+      <div class="crop-row">
+        <canvas id="mouth" width="96" height="96" title="What the model sees"></canvas>
+        <div class="meter"><div id="motion"></div></div>
+        <span class="hint">Lip movement</span>
+      </div>
+      <div class="controls">
+        <button id="talk" class="primary" disabled>Hold to record <kbd>Space</kbd></button>
+        <label class="toggle"><input type="checkbox" id="auto"> Auto: record when my lips move, save when they stop</label>
+      </div>
+      <p class="hint">Keep the same setup each time if you can: face the camera, light on your mouth. Mouth at your normal speed, no sound needed.</p>
+    </section>
+
+    <section class="panel">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-rec" class="tab active">Record</button>
+        <button role="tab" id="tab-test" class="tab">Test</button>
+        <button role="tab" id="tab-prog" class="tab">Progress</button>
+      </div>
+
+      <!-- Record -->
+      <div id="pane-rec" class="pane">
+        <p class="hint">Mouth this sentence:</p>
+        <div id="prompt" class="prompt" dir="auto">…</div>
+        <div class="row">
+          <button id="skip">Skip</button>
+          <button id="own">Type my own sentence</button>
+          <button id="undo" disabled>Undo last</button>
+        </div>
+        <input id="own-text" class="hidden wide" dir="auto" maxlength="200" placeholder="Type a sentence, then hold Space and mouth it">
+        <div class="stats">
+          <div><b id="n-train">0</b><span>recordings</span></div>
+          <div><b id="n-min">0</b><span>minutes</span></div>
+          <div><b id="n-new">0</b><span>since last training</span></div>
+        </div>
+        <div class="train-box">
+          <div id="train-status" class="hint">The first model is trained after 20 recordings.</div>
+          <div class="bar"><div id="train-bar"></div></div>
+          <button id="train-now">Train now</button>
+        </div>
+        <ol id="rec-log" class="log small"></ol>
+      </div>
+
+      <!-- Test -->
+      <div id="pane-test" class="pane hidden">
+        <div class="seg">
+          <label><input type="radio" name="tmode" value="new" checked> New sentences (never trained on)</label>
+          <label><input type="radio" name="tmode" value="free"> Say anything</label>
+        </div>
+        <p class="hint" id="test-hint">These sentences are kept out of training, so this measures real reading. Results are saved and every new model is scored on them again.</p>
+        <div id="test-prompt" class="prompt" dir="auto">…</div>
+        <div class="row"><button id="test-skip">Another sentence</button></div>
+        <div id="test-result" class="result hidden"></div>
+        <div id="test-session" class="hint"></div>
+      </div>
+
+      <!-- Progress -->
+      <div id="pane-prog" class="pane hidden">
+        <div id="prog-empty" class="hint">No model yet: record 20 sentences in the Record tab.</div>
+        <figure id="chart-wrap" class="hidden">
+          <figcaption>Accuracy by amount of training (higher is better)</figcaption>
+          <div id="legend" class="legend"></div>
+          <div class="chart-box"><svg id="chart" role="img" aria-label="Accuracy chart; the table below has the same numbers"></svg><div id="tip" class="tip hidden"></div></div>
+        </figure>
+        <table id="versions" class="table"></table>
+        <h2>Recordings</h2>
+        <ol id="recs" class="log small"></ol>
+        <button id="delete-profile" class="danger">Delete this profile and all its recordings</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+# CPU build of PyTorch is enough; on a Mac the default wheel also supports --device mps.
+torch>=2.2
+numpy>=1.26
+opencv-python-headless>=4.9
+huggingface_hub>=0.23
+fastapi>=0.110
+uvicorn>=0.29
+# Recordings are encrypted at rest; the key is kept in the system keychain.
+cryptography>=42
+keyring>=25
+# Only for reading lips from video files (tests/cli); the browser finds faces itself.
+mediapipe>=0.10.14

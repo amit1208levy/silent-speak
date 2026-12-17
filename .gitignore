@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+# model weights and converted models are downloaded or built, never committed
+*.pth
+*.mlpackage/
+*.mlmodelc/
+build/
+DerivedData/
+xcuserdata/
+# keys and personal data never go into git
+*.key
+*.p8
+*.p12
+*.mobileprovision
+data/

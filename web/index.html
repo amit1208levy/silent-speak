@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Silent Speak — lip reading POC</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Silent Speak</h1>
+      <p class="sub">Mouth words without a sound; the camera reads your lips. Everything runs on this computer.</p>
+    </div>
+    <nav><a href="index.html" class="here">Read</a><a href="train.html">Train</a></nav>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="video-wrap">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div id="badge" class="badge">Starting camera…</div>
+      </div>
+      <div class="crop-row">
+        <canvas id="mouth" width="96" height="96" title="What the model sees"></canvas>
+        <div class="meter"><div id="motion"></div></div>
+        <span class="hint">Lip movement</span>
+      </div>
+
+      <div class="controls">
+        <button id="talk" class="primary" disabled>Hold to speak <kbd>Space</kbd></button>
+        <label class="toggle"><input type="checkbox" id="auto"> Auto: start when my lips move</label>
+      </div>
+      <p class="hint">Face the camera with good light on your mouth. Mouth whole sentences clearly, at normal speed.</p>
+    </section>
+
+    <section class="panel">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-en" class="tab active" aria-selected="true">English (any sentence)</button>
+        <button role="tab" id="tab-ph" class="tab" aria-selected="false">My phrases (any language — Hebrew too)</button>
+      </div>
+
+      <div id="pane-en" class="pane">
+        <p class="hint">Open vocabulary, English only. The model was trained on English TED talks (about 19% word error on its test set; expect more on a webcam).</p>
+      </div>
+
+      <div id="pane-ph" class="pane hidden">
+        <p class="hint">Teach it your own phrases, for example in Hebrew. Type a phrase, then record yourself mouthing it 3–5 times. Then hold Space (or the button) in this tab and mouth one of your phrases.</p>
+        <div class="enroll">
+          <input id="label" dir="auto" maxlength="80" placeholder="Phrase, e.g. אני צריך מים">
+          <button id="enroll-btn" disabled>Record a sample</button>
+        </div>
+        <ul id="phrases" class="phrases"></ul>
+      </div>
+
+      <h2>Transcript</h2>
+      <ol id="log" class="log"></ol>
+      <div class="row">
+        <button id="copy">Copy all</button>
+        <button id="clear">Clear</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
