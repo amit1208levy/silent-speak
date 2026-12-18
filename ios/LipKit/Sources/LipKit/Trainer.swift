@@ -109,6 +109,7 @@ public enum Trainer {
 
         let started = Date()
         var best = Double.infinity, bestEpoch = 0, steps = 0
+        var warm: Date?   // after the first step, which also pays for warm-up
         var bestParams = [(String, MLXArray)]()
         var schedule: OneCycle?
 
@@ -141,6 +142,7 @@ public enum Trainer {
                 eval(head, opt, loss[0])
                 total += Double(loss[0].item(Float.self)) * Double(ids.count)
                 steps += 1
+                if warm == nil { warm = Date() }
             }
             head.train(false)
             let score = dev.isEmpty ? total / Double(train.count) : (model.evaluate(dev)?.cer ?? .infinity)
@@ -154,8 +156,16 @@ public enum Trainer {
         }
 
         runEpoch(0, planned)
-        let perEpoch = max(Date().timeIntervalSince(started), 1e-3)
-        let epochs = max(2, min(planned, Int(maxSeconds / perEpoch)))
+        // Size the schedule from the first epoch without its first step, which
+        // is slower (warm-up) and would otherwise make the plan too short.
+        let now = Date()
+        var perEpoch = now.timeIntervalSince(started)
+        if stepsPerEpoch > 1, let warm {
+            perEpoch = now.timeIntervalSince(warm) * Double(stepsPerEpoch) / Double(stepsPerEpoch - 1)
+        }
+        perEpoch = max(perEpoch, 1e-3)
+        let left = maxSeconds - now.timeIntervalSince(started)
+        let epochs = max(2, min(planned, 1 + Int(left / perEpoch)))
         schedule = OneCycle(maxLR: 2e-3, total: (epochs - 1) * stepsPerEpoch)
         for epoch in 1..<epochs {
             if let shouldContinue, !shouldContinue() { break }
