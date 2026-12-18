@@ -121,3 +121,63 @@ func json<T: Decodable>(_ s: String?, _: T.Type) throws -> T {
         #expect((r.sentenceAccuracy ?? 0) > 0.8)
     }
 }
+
+@Suite struct MouthCropTests {
+    @Test func similarityFitAndInverse() {
+        let t = Similarity(a: 0.8, b: 0.3, tx: 12, ty: -5)
+        let src: [SIMD2<Float>] = [SIMD2(10, 20), SIMD2(60, 22), SIMD2(35, 60), SIMD2(36, 80)]
+        let fit = Similarity.fit(from: src, to: src.map(t.apply))!
+        #expect(abs(fit.a - t.a) < 1e-4 && abs(fit.b - t.b) < 1e-4 && abs(fit.tx - t.tx) < 1e-2 && abs(fit.ty - t.ty) < 1e-2)
+        let p = SIMD2<Float>(7, 9)
+        let back = t.inverse.apply(t.apply(p))
+        #expect(abs(back.x - p.x) < 1e-4 && abs(back.y - p.y) < 1e-4)
+    }
+
+    @Test func fillsMissingFrames() {
+        let a: FacePoints = Array(repeating: SIMD2(0, 0), count: 4)
+        let b: FacePoints = Array(repeating: SIMD2(4, 8), count: 4)
+        let out = MouthCrop.fillMissing([nil, a, nil, nil, b, nil])!
+        #expect(out[0] == a && out[5] == b)
+        #expect(out[2][0] == SIMD2(4.0 / 3, 8.0 / 3))
+        #expect(MouthCrop.fillMissing([nil, nil]) == nil)
+    }
+
+    /// Real browser frames: the crops must match the Python ones.
+    @Test func matchesPython() throws {
+        let (a, _) = try fixture("crop")
+        let frames = a["frames"]!, pts = a["points"]!.asArray(Float.self), expected = a["crops"]!
+        let n = frames.dim(0), h = frames.dim(1), w = frames.dim(2)
+        let rgb = frames.asArray(UInt8.self)
+        var grays = [GrayImage](), points = [FacePoints?]()
+        for i in 0..<n {
+            let slice = Array(rgb[(i * h * w * 3)..<((i + 1) * h * w * 3)])
+            grays.append(slice.withUnsafeBufferPointer {
+                GrayImage(width: w, height: h, bytes: $0, bytesPerRow: w * 3, order: .rgb)
+            })
+            let p = (0..<4).map { SIMD2<Float>(pts[i * 8 + 2 * $0], pts[i * 8 + 2 * $0 + 1]) }
+            points.append(p[0].x.isNaN ? nil : p)
+        }
+        let crops = try MouthCrop.crops(frames: grays, points: points)
+        let want = expected.asArray(UInt8.self)
+        var maxDiff = 0, total = 0
+        for (i, c) in crops.enumerated() {
+            for (j, v) in c.enumerated() {
+                let d = abs(Int(v) - Int(want[i * 96 * 96 + j]))
+                maxDiff = max(maxDiff, d)
+                total += d
+            }
+        }
+        let mean = Double(total) / Double(n * 96 * 96)
+        #expect(maxDiff <= 1, "largest pixel difference \(maxDiff)")
+        #expect(mean < 0.01, "mean pixel difference \(mean)")
+    }
+
+    @Test func encoderInputIsTheNormalisedCentre() {
+        var c = [UInt8](repeating: 0, count: 96 * 96)
+        c[4 * 96 + 4] = 255
+        let x = MouthCrop.encoderInput([c])
+        #expect(x.count == 88 * 88)
+        #expect(abs(x[0] - (1 - 0.421) / 0.165) < 1e-5)
+        #expect(abs(x[1] - (0 - 0.421) / 0.165) < 1e-5)
+    }
+}
