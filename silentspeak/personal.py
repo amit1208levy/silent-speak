@@ -187,8 +187,9 @@ def fit(train_items, dev_items, vocab: list[str], *, max_seconds: float = 300, m
         seed: int = 0, progress=None) -> tuple[PersonalModel, dict]:
     """Train a new head. items: (features (T, 768), text). Returns the best model on dev.
 
-    The first epoch runs at a low learning rate and is timed; the rest of the
-    schedule is then sized to finish within max_seconds, so a big data set gets
+    The first epoch runs at a low learning rate and is timed (without its
+    first, warm-up step); the rest of the schedule is then sized to finish
+    within max_seconds, so a big data set gets
     fewer but complete epochs instead of being cut off halfway.
     """
     torch.manual_seed(seed)
@@ -219,6 +220,8 @@ def fit(train_items, dev_items, vocab: list[str], *, max_seconds: float = 300, m
             if sched:
                 sched.step()
             total += float(loss.detach()) * len(batch)
+            if "warm" not in state:  # the first step also pays for warm-up: time from after it
+                state["warm"] = time.time()
         head.eval()
         score = evaluate(model, dev_items)["cer"] if dev_items else total / len(train_items)
         if score < state["best"]:
@@ -228,8 +231,15 @@ def fit(train_items, dev_items, vocab: list[str], *, max_seconds: float = 300, m
             progress(epoch + 1, epochs, score)
 
     run_epoch(0, planned, None)
-    per_epoch = max(time.time() - started, 1e-3)
-    epochs = max(2, min(planned, int(max_seconds / per_epoch)))
+    # Size the schedule from the first epoch without its first step, which
+    # is slower (warm-up) and would otherwise make the plan too short.
+    now = time.time()
+    if steps_per_epoch > 1:
+        per_epoch = (now - state["warm"]) * steps_per_epoch / (steps_per_epoch - 1)
+    else:
+        per_epoch = now - started
+    per_epoch = max(per_epoch, 1e-3)
+    epochs = max(2, min(planned, 1 + int((max_seconds - (now - started)) / per_epoch)))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=(epochs - 1) * steps_per_epoch, pct_start=0.15)
     for epoch in range(1, epochs):
         run_epoch(epoch, epochs, sched)
