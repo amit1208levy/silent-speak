@@ -1,0 +1,163 @@
+// A trained personal model: the network, its alphabet, and how to read with
+// it. Mirrors PersonalModel in silentspeak/personal.py.
+import Foundation
+import MLX
+import MLXNN
+
+/// One recording's encoder features: frames x 768 numbers, row by row.
+public struct Features: Sendable {
+    public let frames: Int
+    public let width: Int
+    public var values: [Float]
+
+    public init(frames: Int, width: Int = 768, values: [Float]) {
+        precondition(values.count == frames * width, "features do not match their shape")
+        self.frames = frames
+        self.width = width
+        self.values = values
+    }
+}
+
+public struct Sample: Sendable {
+    public let features: Features
+    public let text: String
+
+    public init(features: Features, text: String) {
+        self.features = features
+        self.text = text
+    }
+}
+
+public struct Ranked: Sendable, Equatable {
+    public let text: String
+    public let nll: Float
+    public var p: Float
+}
+
+public enum ModelError: Error {
+    case badFile
+}
+
+public final class PersonalModel {
+    public let vocab: [String]            // vocab[i] is output i + 1; output 0 is blank
+    public let head: Head
+    public var version: Int
+
+    public init(vocab: [String], head: Head, version: Int = 0) {
+        self.vocab = vocab
+        self.head = head
+        self.version = version
+        head.train(false)
+    }
+
+    /// Every character of the texts, space first, so letters start at index 1.
+    public static func buildVocab<S: Sequence>(_ texts: S) -> [String] where S.Element == String {
+        var chars = Set<String>()
+        for t in texts { for s in TextNorm.normalize(t).unicodeScalars { chars.insert(String(s)) } }
+        chars.remove(" ")
+        return [" "] + chars.sorted { Array($0.unicodeScalars)[0].value < Array($1.unicodeScalars)[0].value }
+    }
+
+    public func encode(_ text: String) -> [Int] {
+        var idx = [String: Int]()
+        for (i, c) in vocab.enumerated() { idx[c] = i + 1 }
+        return TextNorm.normalize(text).unicodeScalars.compactMap { idx[String($0)] }
+    }
+
+    /// Log-probabilities of every output at every frame: (T, outputs).
+    public func logProbs(_ f: Features) -> MLXArray {
+        let x = MLXArray(f.values, [1, f.frames, f.width])
+        let lp = head(x, lengths: [f.frames])[0]
+        eval(lp)
+        return lp
+    }
+
+    /// Greedy CTC: the best output at each frame, repeats merged, blanks dropped.
+    public func decode(_ lp: MLXArray) -> String {
+        let best = argMax(lp, axis: -1).asArray(Int32.self)
+        var out = "", prev: Int32 = 0
+        for b in best {
+            if b != prev && b != 0 { out += vocab[Int(b) - 1] }
+            prev = b
+        }
+        return out.trimmingCharacters(in: .whitespaces)
+    }
+
+    public func read(_ f: Features) -> String { decode(logProbs(f)) }
+
+    /// Score each candidate sentence by how likely the model finds it; the
+    /// best first, with its probability among the candidates.
+    public func rank(_ f: Features, candidates: [String], top: Int = 3, logProbs given: MLXArray? = nil) -> [Ranked] {
+        let lp = given ?? logProbs(f)
+        let frames = lp.dim(0)
+        var seen = Set<String>()
+        let cands = candidates.filter { seen.insert($0).inserted }
+            .map { ($0, encode($0)) }
+            .filter { !$0.1.isEmpty && $0.1.count <= frames }
+        var out = [Ranked]()
+        for start in stride(from: 0, to: cands.count, by: 256) {
+            let chunk = Array(cands[start..<min(start + 256, cands.count)])
+            let tg = CTCTargets(targets: chunk.map(\.1), inputLengths: Array(repeating: frames, count: chunk.count), frames: frames)
+            let batch = broadcast(expandedDimensions(lp, axis: 0), to: [chunk.count, frames, lp.dim(1)])
+            let nll = CTC.nll(batch, tg).asArray(Float.self)
+            for (c, v) in zip(chunk, nll) where v.isFinite && v < 1e8 { out.append(Ranked(text: c.0, nll: v, p: 0)) }
+        }
+        out.sort { $0.nll < $1.nll }
+        if let best = out.first?.nll {
+            let w = out.map { exp(Double(best - $0.nll)) }
+            let total = w.reduce(0, +)
+            for i in out.indices { out[i].p = Float((w[i] / total * 1000).rounded() / 1000) }
+        }
+        return Array(out.prefix(top))
+    }
+
+    // MARK: saving
+
+    public func toData() throws -> Data {
+        let arrays = Dictionary(uniqueKeysWithValues: head.parameters().flattened())
+        let vocabJSON = String(decoding: try JSONEncoder().encode(vocab), as: UTF8.self)
+        return try saveToData(arrays: arrays, metadata: [
+            "vocab": vocabJSON, "version": String(version),
+            "input": String(head.inputSize), "hidden": String(head.hiddenSize),
+        ])
+    }
+
+    public static func from(data: Data) throws -> PersonalModel {
+        let (arrays, meta) = try loadArraysAndMetadata(data: data)
+        guard let v = meta["vocab"], let vocab = try? JSONDecoder().decode([String].self, from: Data(v.utf8)),
+              let input = Int(meta["input"] ?? ""), let hidden = Int(meta["hidden"] ?? "")
+        else { throw ModelError.badFile }
+        let head = Head(outputs: vocab.count + 1, inputSize: input, hiddenSize: hidden)
+        try head.update(parameters: ModuleParameters.unflattened(arrays), verify: .all)
+        eval(head)
+        return PersonalModel(vocab: vocab, head: head, version: Int(meta["version"] ?? "") ?? 0)
+    }
+}
+
+public struct Evaluation: Sendable, Codable, Equatable {
+    public var n: Int
+    public var cer: Double
+    public var wer: Double
+    public var sentenceAccuracy: Double?
+}
+
+extension PersonalModel {
+    /// Corpus error rates of free reading, and how often the right sentence
+    /// is picked from the candidates.
+    public func evaluate(_ items: [Sample], candidates: [String]? = nil) -> Evaluation? {
+        guard !items.isEmpty else { return nil }
+        var ce = 0, cn = 0, we = 0, wn = 0, hit = 0
+        for s in items {
+            let lp = logProbs(s.features)
+            let hyp = decode(lp)
+            var (e, n) = TextNorm.errors(ref: s.text, hyp: hyp, words: false); ce += e; cn += n
+            (e, n) = TextNorm.errors(ref: s.text, hyp: hyp, words: true); we += e; wn += n
+            if let candidates, let r = rank(s.features, candidates: candidates, top: 1, logProbs: lp).first,
+               TextNorm.normalize(r.text) == TextNorm.normalize(s.text) {
+                hit += 1
+            }
+        }
+        return Evaluation(n: items.count, cer: Double(ce) / Double(cn), wer: Double(we) / Double(wn),
+                          sentenceAccuracy: candidates == nil ? nil : Double(hit) / Double(items.count))
+    }
+}
