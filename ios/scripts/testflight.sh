@@ -11,8 +11,30 @@ done
 work="${RUNNER_TEMP:-$(mktemp -d)}"
 key="$work/AuthKey.p8"
 umask 077
-printf '%s\n' "$ASC_KEY_P8" > "$key"
 trap 'rm -f "$key"' EXIT
+# The key's text often loses its line breaks when pasted (on a phone, or
+# through a form). Rebuild a standard PEM file from whatever arrived: the
+# base64 body between the BEGIN and END lines, or the bare body, in lines of
+# 64 characters. Nothing about the key is printed.
+ASC_KEY_P8="$ASC_KEY_P8" python3 - "$key" <<'PY'
+import base64, os, re, sys
+raw = os.environ["ASC_KEY_P8"].replace("\\n", "\n").replace("\r", "")
+body = re.sub(r"-----(BEGIN|END)[A-Z ]*-----", "", raw)
+body = re.sub(r"\s+", "", body)
+try:
+    der = base64.b64decode(body, validate=True)
+except Exception:
+    sys.exit("ASC_KEY_P8 is not a .p8 key: paste the whole file, BEGIN and END lines included.")
+if len(der) < 100:
+    sys.exit("ASC_KEY_P8 looks cut short: paste the whole .p8 file.")
+lines = [body[i:i + 64] for i in range(0, len(body), 64)]
+with open(sys.argv[1], "w") as f:
+    f.write("-----BEGIN PRIVATE KEY-----\n" + "\n".join(lines) + "\n-----END PRIVATE KEY-----\n")
+PY
+if ! openssl pkey -in "$key" -noout 2>/dev/null; then
+  echo "ASC_KEY_P8 is not a valid private key: paste the whole .p8 file again." >&2
+  exit 1
+fi
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$key"
       -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 
