@@ -181,3 +181,45 @@ func json<T: Decodable>(_ s: String?, _: T.Type) throws -> T {
         #expect(abs(x[1] - (0 - 0.421) / 0.165) < 1e-5)
     }
 }
+
+@Suite struct RecordingTests {
+    @Test func fourPointsFromRegions() throws {
+        let right: [SIMD2<Float>] = [[90, 100], [110, 100]]      // image left
+        let left: [SIMD2<Float>] = [[150, 98], [170, 102]]
+        let nose: [SIMD2<Float>] = [[130, 100], [125, 130], [120, 140], [140, 140], [135, 130]]
+        let lips: [SIMD2<Float>] = [[110, 160], [150, 160], [130, 150], [130, 170]]
+        let p = try #require(FaceRegions.fourPoints(eyes: [left, right], nose: nose, lips: lips))
+        #expect(p == [[100, 100], [160, 100], [130, 135], [130, 160]])
+        #expect(FaceRegions.fourPoints(eyes: [left], nose: nose, lips: lips) == nil)
+    }
+
+    @Test func resamplesToTwentyFive() {
+        // 30 frames per second for one second -> 26 ticks at 25 per second.
+        let times = (0..<31).map { Double($0) / 30 }
+        let idx = Resample.indices(times: times)
+        #expect(idx.count == 26)
+        #expect(idx.first == 0 && idx.last == 30)
+        #expect(idx[1] == 1 && idx[5] == 6)
+        #expect(Resample.indices(times: []) == [])
+    }
+
+    @Test func sentenceBankMatchesPython() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().appendingPathComponent("../../../../sentences/he.txt")
+        let bank = SentenceBank(text: try String(contentsOf: url, encoding: .utf8))
+        #expect(bank.all.count == 225)
+        #expect(bank.test.count == 30)
+        #expect(Array(bank.test.prefix(3)) == ["מתי אנחנו יוצאים", "כואב לי הראש", "אני מתגעגע אליך"])
+        #expect(bank.train.count + bank.test.count == bank.all.count)
+    }
+
+    @Test func recordingRoundTrip() throws {
+        let values = (0..<(10 * 768)).map { Float($0 % 97) / 8 }
+        let r = Recording(text: "בוקר טוב", date: Date(timeIntervalSince1970: 1_800_000_000),
+                          features: Features(frames: 10, values: values))
+        let back = try Recording.from(data: try r.toData())
+        #expect(back.id == r.id && back.text == r.text && back.date == r.date)
+        #expect(back.features.frames == 10 && back.features.width == 768)
+        #expect(zip(back.features.values, values).allSatisfy { abs($0 - $1) < 1e-2 })
+    }
+}

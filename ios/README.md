@@ -4,10 +4,18 @@ The iPhone app runs everything on the phone: the camera, the visual encoder
 (Core ML) and the personal model, which is also trained on the phone (MLX).
 Nothing is sent anywhere.
 
-Status: **build 1 is a feasibility test.** It trains a personal model on
-bundled recordings of a real speaker (GRID corpus, speaker 1) and shows how
-long training takes on the phone and how accurate the result is. Camera,
-recording and reading come next.
+Status: **build 2.** Record Hebrew sentences with the front camera, train
+the personal model on the phone, and test it on sentences it never trained
+on. The build 1 feasibility test (training on bundled GRID recordings) is
+still under Training, More.
+
+How a recording flows: the camera (30 frames a second, upright, not
+mirrored) gives grey frames and Vision's face regions, reduced to four points
+(`FaceRegions`); the clip is brought to 25 frames a second (`Resample`),
+cropped around the mouth (`MouthCrop`, the same as the Python code to within
+one grey level) and encoded (Core ML). Only the encoder's features are kept,
+never the video, in files encrypted with a key in the Keychain that never
+leaves the phone (`App/SilentSpeak/Vault.swift`).
 
 ## Layout
 
@@ -18,13 +26,15 @@ recording and reading come next.
 | `LipKit/Sources/lipbench` | Learning curve on saved features, to compare with `grid_curve` numbers in Python. |
 | `App/` | The SwiftUI app. `project.yml` generates the Xcode project (XcodeGen). |
 | `scripts/testflight.sh` | Signs the app and uploads it to TestFlight (run by CI). |
+| `tools/convert_encoder.py` | Converts the visual encoder to Core ML (run by CI; about 1 GB of weights, non-commercial licence). |
 
 ## Building without a Mac
 
 `.github/workflows/ios.yml` does everything on GitHub's machines:
 
-- every pull request: LipKit tests on Linux, then the app is built for iPhone
-  (unsigned) on macOS;
+- every pull request: LipKit tests on Linux, the encoder converted to Core ML
+  on Linux (kept in the cache until the conversion changes), then the app is
+  built for iPhone (unsigned) on macOS with the encoder inside;
 - every push to `main`, or *Run workflow* in the Actions tab: the app is
   signed and uploaded to TestFlight.
 
@@ -58,6 +68,10 @@ so the tests run on Linux and the macOS job only builds the app.
 
 On a Mac with Xcode 26 or later: `brew install xcodegen`, `cd ios/App`,
 `TEAM_ID=... BUNDLE_ID=... xcodegen`, open `SilentSpeak.xcodeproj`.
+For recording, first put the encoder in the app:
+`pip install -r ios/tools/requirements-convert.txt`, then
+`python ios/tools/convert_encoder.py /tmp/enc` and copy
+`/tmp/enc/LipEncoder.mlpackage` into `App/SilentSpeak/Resources/`.
 
 LipKit's tests also run on Linux (CPU), with a small patch to MLX: see the
 `lipkit` job in the workflow.

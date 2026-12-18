@@ -1,0 +1,88 @@
+import LipKit
+import SwiftUI
+
+/// Train the personal model on the phone and see how it does on the test
+/// sentences, after each training.
+struct TrainView: View {
+    @EnvironmentObject var coach: Coach
+    @State private var minutes = 5.0
+    @State private var confirmErase = false
+
+    var body: some View {
+        Form {
+            Section("ההקלטות שלך") {
+                LabeledContent("הקלטות אימון", value: "\(coach.trainEntries.count)")
+                LabeledContent("הקלטות מבחן", value: "\(coach.testEntries.count)")
+                LabeledContent("חדשות מאז האימון האחרון", value: "\(coach.newSinceTraining)")
+            }
+
+            Section {
+                Picker("זמן אימון", selection: $minutes) {
+                    Text("דקה").tag(1.0)
+                    Text("3 דקות").tag(3.0)
+                    Text("5 דקות").tag(5.0)
+                    Text("10 דקות").tag(10.0)
+                }
+                .disabled(coach.training)
+                if coach.training {
+                    ProgressView(value: coach.progress)
+                    Text(coach.status).font(.footnote).foregroundStyle(.secondary)
+                    Button("עצור (שומר את הטוב ביותר עד עכשיו)", role: .destructive) { coach.stopTraining() }
+                } else {
+                    Button("אמן עכשיו") { coach.train(seconds: minutes * 60) }
+                        .disabled(coach.trainEntries.count < Coach.minToTrain)
+                    if coach.trainEntries.count < Coach.minToTrain {
+                        Text("צריך לפחות \(Coach.minToTrain) הקלטות אימון (עוד \(Coach.minToTrain - coach.trainEntries.count)).")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if coach.model != nil, coach.newSinceTraining >= Coach.trainEvery {
+                        Text("יש \(coach.newSinceTraining) הקלטות חדשות: כדאי לאמן שוב.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if !coach.status.isEmpty { Text(coach.status).font(.footnote).foregroundStyle(.red) }
+                }
+            } header: {
+                Text("אימון")
+            } footer: {
+                Text("המסך נשאר דולק בזמן האימון. כדאי לחבר למטען.")
+            }
+
+            Section {
+                if coach.metrics.isEmpty {
+                    Text("עוד אין מודל.").foregroundStyle(.secondary)
+                }
+                ForEach(coach.metrics.reversed()) { m in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("גרסה \(m.version) · \(m.date.formatted(date: .abbreviated, time: .shortened))").font(.headline)
+                        Text("\(m.trainCount) הקלטות (\(m.trainMinutes, specifier: "%.1f") דק׳) · \(m.info.epochs) סבבים · \(Int(m.info.seconds)) שנ׳")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if let t = m.test {
+                            Text("מבחן (\(t.n)): משפט נכון \(pct(t.sentenceAccuracy)) · שגיאות מילים \(pct(t.wer)) · אותיות \(pct(t.cer))")
+                                .font(.callout)
+                        } else {
+                            Text("אין עדיין הקלטות מבחן: הקלט כמה בלשונית מבחן.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("תוצאות")
+            } footer: {
+                Text("המבחן נעשה רק על משפטים שהמודל לא התאמן עליהם. \"משפט נכון\" הוא כמה פעמים המשפט הקרוב ביותר היה הנכון.")
+            }
+
+            Section("עוד") {
+                NavigationLink("בדיקה עצמית (הקלטות מוכנות)") { SelfTestView() }
+                Button("מחק את כל ההקלטות והמודל", role: .destructive) { confirmErase = true }
+                    .disabled(coach.training)
+            }
+        }
+        .navigationTitle("אימון")
+        .confirmationDialog("למחוק הכול? אי אפשר לשחזר.", isPresented: $confirmErase, titleVisibility: .visible) {
+            Button("מחק הכול", role: .destructive) { coach.eraseAll() }
+        }
+    }
+
+    private func pct(_ x: Double?) -> String {
+        guard let x else { return "—" }
+        return "\(Int((x * 100).rounded()))%"
+    }
+}

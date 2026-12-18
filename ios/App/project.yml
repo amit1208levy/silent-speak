@@ -23,6 +23,9 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: SilentSpeak
+      # The same sentence bank as the web app (sentences/he.txt).
+      - path: ../../sentences/he.txt
+        buildPhase: resources
     dependencies:
       - package: LipKit
     settings:
