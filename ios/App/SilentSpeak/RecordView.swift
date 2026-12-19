@@ -19,6 +19,8 @@ struct RecordView: View {
 
     @EnvironmentObject var coach: Coach
     @EnvironmentObject var camera: Camera
+    /// Shows the mouth crop the reading model sees, to check it is centred and steady.
+    @AppStorage("showMouth") private var showMouth = false
     // Kept when iOS closes the app in the background (it does, to free
     // memory), so coming back shows the same mode and sentence.
     @SceneStorage("record.mode") private var mode = Mode.train
@@ -52,6 +54,9 @@ struct RecordView: View {
                         .foregroundStyle(camera.faceFound ? .green : .orange)
                         .padding(10)
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    if showMouth { mouthView.padding(10) }
+                }
                 .overlay {
                     if camera.state == .denied {
                         Text("אין גישה למצלמה. אפשר לתת אותה בהגדרות ← Silent Speak.")
@@ -59,6 +64,10 @@ struct RecordView: View {
                             .background(.background, in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
+
+                Toggle("הצג מה שהמודל רואה (השפתיים צריכות להיות באמצע ויציבות)", isOn: $showMouth)
+                    .font(.footnote)
+                    .tint(.green)
 
                 prompt
 
@@ -73,15 +82,42 @@ struct RecordView: View {
         .navigationTitle("מצלמה")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            camera.showMouth = showMouth
             if sentence.isEmpty, mode != .free { sentence = coach.prompt(test: mode == .test) }
             camera.autoStop = { if camera.recording { stop() } }
             camera.start()
         }
+        .onChange(of: showMouth) { _, on in camera.showMouth = on }
         .onChange(of: mode) { _, m in
             reading = nil
             message = ""
             last = nil
             sentence = m == .free ? "" : coach.prompt(test: m == .test)
+        }
+    }
+
+    /// The model's view of the mouth, as it will be cropped from a recording.
+    private var mouthView: some View {
+        VStack(spacing: 2) {
+            Group {
+                if let img = camera.mouthView {
+                    Image(uiImage: img).resizable().interpolation(.none)
+                } else {
+                    Color.black.overlay { Image(systemName: "mouth").foregroundStyle(.gray) }
+                }
+            }
+            .frame(width: 110, height: 110)
+            .overlay {
+                // The mouth should sit around the middle, and stay there.
+                Path { p in
+                    p.move(to: CGPoint(x: 55, y: 45)); p.addLine(to: CGPoint(x: 55, y: 65))
+                    p.move(to: CGPoint(x: 45, y: 55)); p.addLine(to: CGPoint(x: 65, y: 55))
+                }
+                .stroke(.green.opacity(0.6), lineWidth: 1)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            Text("מה שהמודל רואה").font(.caption2).foregroundStyle(.white)
+                .padding(.horizontal, 4).background(.black.opacity(0.5), in: Capsule())
         }
     }
 

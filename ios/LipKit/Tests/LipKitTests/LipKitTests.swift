@@ -140,6 +140,20 @@ private final class Counter: @unchecked Sendable {
 }
 
 @Suite struct MouthCropTests {
+    /// The live view is the recording's crop (its 88x88 centre) when the
+    /// points do not move.
+    @Test func liveViewIsTheRecordingsCrop() throws {
+        var rng = SeededRandom(seed: 3)
+        let img = GrayImage(width: 160, height: 120, pixels: (0..<(160 * 120)).map { _ in UInt8.random(in: 0...255, using: &rng) })
+        let p: FacePoints = [SIMD2(60, 40), SIMD2(100, 41), SIMD2(80, 70), SIMD2(81, 90)]
+        let full = try MouthCrop.crops(frames: [img, img, img], points: [p, p, p])[1]
+        let live = try #require(MouthCrop.liveView(img, recent: [p, p]))
+        let off = (MouthCrop.size - MouthCrop.inner) / 2
+        let centre = (off..<(off + MouthCrop.inner)).flatMap { y in full[(y * MouthCrop.size + off)..<(y * MouthCrop.size + off + MouthCrop.inner)] }
+        #expect(live == centre)
+        #expect(MouthCrop.liveView(img, recent: []) == nil)
+    }
+
     @Test func similarityFitAndInverse() {
         let t = Similarity(a: 0.8, b: 0.3, tx: 12, ty: -5)
         let src: [SIMD2<Float>] = [SIMD2(10, 20), SIMD2(60, 22), SIMD2(35, 60), SIMD2(36, 80)]

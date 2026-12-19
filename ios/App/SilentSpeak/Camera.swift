@@ -21,6 +21,17 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     @Published private(set) var state = State.idle
     @Published private(set) var faceFound = false
     @Published private(set) var recording = false
+    /// What the reading model sees (the mouth crop), while showMouth is on.
+    @Published private(set) var mouthView: UIImage?
+    /// Set by the screen; read on the frame queue.
+    var showMouth: Bool {
+        get { mouthLock.withLock { wantMouth } }
+        set { mouthLock.withLock { wantMouth = newValue }; if !newValue { mouthView = nil } }
+    }
+    private let mouthLock = NSLock()
+    private var wantMouth = false
+    /// Recent face points (time, points) for the live crop's smoothing.
+    private var recent: [(Double, FacePoints)] = []
 
     /// Longest recording: a sentence, not a speech (also caps the memory used).
     static let maxSeconds = 8.0
@@ -131,8 +142,9 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             let found = lastFace
             DispatchQueue.main.async { self.faceFound = found }
         }
-        guard isRecording else { return }
         let t = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+        if showMouth, frameCount % 3 == 0 { updateMouthView(buffer, face: face, time: t) }
+        guard isRecording else { return }
         if let first = times.first, t - first > Self.maxSeconds {
             if !capped {
                 capped = true
@@ -144,6 +156,32 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         frames.append(gray)
         points.append(face)
         times.append(t)
+    }
+
+    /// The live mouth crop, about ten times a second. Smoothed over the last
+    /// quarter of a second, about as a recording is (it also looks ahead).
+    private func updateMouthView(_ buffer: CVPixelBuffer, face: FacePoints?, time: Double) {
+        guard let face else {
+            recent.removeAll()
+            DispatchQueue.main.async { self.mouthView = nil }
+            return
+        }
+        recent.append((time, face))
+        recent.removeAll { time - $0.0 > 0.25 }
+        guard let gray = Self.gray(buffer),
+              let pixels = MouthCrop.liveView(gray, recent: recent.map(\.1)),
+              let image = Self.grayImage(pixels, side: MouthCrop.inner) else { return }
+        DispatchQueue.main.async { if self.showMouth { self.mouthView = image } }
+    }
+
+    static func grayImage(_ pixels: [UInt8], side: Int) -> UIImage? {
+        guard pixels.count == side * side,
+              let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let cg = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
+                               space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { return nil }
+        return UIImage(cgImage: cg)
     }
 
     /// Called when a recording reaches its longest; set by the screen.
