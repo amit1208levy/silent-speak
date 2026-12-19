@@ -88,15 +88,18 @@ jobs:
   # and a pull request is merged only once both are green.
   app:
     needs: [encoder]
-    runs-on: macos-26
+    # Apple requires the iOS 27 SDK (Xcode 27) for uploads from April 2027.
+    runs-on: xcode-27
     timeout-minutes: 60
     env:
       UPLOAD: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.testflight) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Use the newest Xcode
+      - name: Use the newest released Xcode 27
         run: |
-          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          # Betas cannot upload to App Store Connect, so they are left out.
+          xcode="$(ls -d /Applications/Xcode_27*.app | grep -viE 'beta|_RC' | sort -V | tail -1)"
+          test -n "$xcode" || { echo "No released Xcode 27 on this runner"; ls -d /Applications/Xcode_*.app; exit 1; }
           sudo xcode-select -s "$xcode"
           xcodebuild -version
           xcodebuild -downloadComponent MetalToolchain || echo "Metal toolchain already present"
