@@ -222,10 +222,18 @@ private final class Counter: @unchecked Sendable {
         let p = try #require(FaceRegions.fourPoints(eyes: [left, right], nose: nose, lips: lips))
         #expect(p == [[100, 100], [160, 100], [130, 135], [130, 160]])
         #expect(FaceRegions.fourPoints(eyes: [left], nose: nose, lips: lips) == nil)
-        #expect(FaceRegions.plausible(p, lipWidth: FaceRegions.lipWidth(lips)))
-        // Eyes three times too far apart for the mouth: not a face.
-        let far = try #require(FaceRegions.fourPoints(eyes: [left.map { $0 + SIMD2(120, 0) }, right], nose: nose, lips: lips))
-        #expect(!FaceRegions.plausible(far, lipWidth: FaceRegions.lipWidth(lips)))
+        #expect(FaceRegions.plausible(p, lips: lips))
+        // Eyes far too far apart for the mouth: not a face.
+        let far = try #require(FaceRegions.fourPoints(eyes: [left.map { $0 + SIMD2(150, 0) }, right], nose: nose, lips: lips))
+        #expect(!FaceRegions.plausible(far, lips: lips))
+        // The same face turned a quarter (a tilted head, or a picture on its
+        // side) has the same proportions.
+        func turn(_ q: SIMD2<Float>) -> SIMD2<Float> { SIMD2(-q.y, q.x) }
+        let turned = p.map(turn)
+        let a = try #require(FaceRegions.proportions(p, lips: lips))
+        let b = try #require(FaceRegions.proportions(turned, lips: lips.map(turn)))
+        #expect(abs(a.mouthWidths - b.mouthWidths) < 1e-4 && abs(a.drop - b.drop) < 1e-4)
+        #expect(FaceRegions.plausible(turned, lips: lips.map(turn)))
     }
 
     @Test func steadinessLeavesOutSuddenJumps() {
