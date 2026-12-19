@@ -7,7 +7,6 @@ struct SilentSpeakApp: App {
     @StateObject private var camera = Camera()
     @Environment(\.scenePhase) private var phase
     @State private var problem = Diagnostics.problem()
-    @SceneStorage("tab") private var tab = 0
 
     init() {
         Diagnostics.setUp()
@@ -15,14 +14,7 @@ struct SilentSpeakApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TabView(selection: $tab) {
-                NavigationStack { RecordView() }
-                    .tabItem { Label("מצלמה", systemImage: "mouth") }
-                    .tag(0)
-                NavigationStack { TrainView() }
-                    .tabItem { Label("אימון", systemImage: "brain") }
-                    .tag(1)
-            }
+            Tabs()
             .environmentObject(coach)
             .environmentObject(camera)
             .environment(\.layoutDirection, .rightToLeft)
@@ -47,6 +39,24 @@ struct SilentSpeakApp: App {
             } message: {
                 Text(problem.map(Diagnostics.describe) ?? "")
             }
+        }
+    }
+}
+
+/// The two tabs. The chosen tab is kept in scene storage, which works only
+/// inside a view (in the App itself every change was undone at once, so
+/// the Training tab jumped back to the camera).
+struct Tabs: View {
+    @SceneStorage("tab") private var tab = 0
+
+    var body: some View {
+        TabView(selection: $tab) {
+            NavigationStack { RecordView() }
+                .tabItem { Label("מצלמה", systemImage: "mouth") }
+                .tag(0)
+            NavigationStack { TrainView() }
+                .tabItem { Label("אימון", systemImage: "brain") }
+                .tag(1)
         }
     }
 }
