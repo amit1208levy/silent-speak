@@ -58,9 +58,7 @@ jobs:
   # The visual encoder in Core ML. Converting it needs the 1 GB weights, so
   # it is done once on Linux and kept in the cache until the conversion or
   # the model code changes; the macOS job only restores it.
-  # Only for builds of main (and by hand), like the app job that uses it.
   encoder:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -84,13 +82,11 @@ jobs:
           pip install -q -r ios/tools/requirements-convert.txt
           python ios/tools/convert_encoder.py build/encoder
 
-  # The iPhone app, signed and uploaded to TestFlight, on main (or when
-  # started by hand). Not on pull requests: a macOS minute costs ten Linux
-  # ones, and the account's minutes are limited, so a pull request runs only
-  # the LipKit tests and the app is first built when it is merged.
-  # Does not wait for the LipKit tests (about 10 minutes): they run alongside.
+  # The iPhone app. On pull requests it is built without signing; on main
+  # (or when started by hand) it is signed and uploaded to TestFlight.
+  # Does not wait for the LipKit tests (about 10 minutes): they run alongside,
+  # and a pull request is merged only once both are green.
   app:
-    if: github.event_name != 'pull_request'
     needs: [encoder]
     # Apple requires the iOS 27 SDK (Xcode 27) for uploads from April 2027.
     runs-on: xcode-27
