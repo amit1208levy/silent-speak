@@ -158,20 +158,28 @@ final class Coach: ObservableObject {
         let version = (metrics.last?.version ?? 0) + 1
         let flag = stopFlag
         let minFit = Self.minToTrain / 2
+        Diagnostics.begin("אימון (\(train.count) הקלטות)")
         Task.detached(priority: .userInitiated) { [weak self] in
-            let result: (PersonalModel, Metrics)? = {
+            let mlxError = Diagnostics.Message()
+            let result: (PersonalModel, Metrics)? = Diagnostics.guarded(mlxError, stop: { flag.set(true) }) {
                 func load(_ es: [Entry]) -> [Sample] { es.compactMap { Coach.sample(vault, $0) } }
+                Diagnostics.stage("טוען הקלטות")
                 let fit = load(train.filter { !devIDs.contains($0.id) })
                 let dev = load(train.filter { devIDs.contains($0.id) })
                 guard fit.count >= minFit else { return nil }
+                Diagnostics.stage("מתחיל אימון: \(fit.count) לאימון, \(dev.count) לבחירה")
                 let (model, info) = Trainer.fit(train: fit, dev: dev, vocab: vocab, maxSeconds: seconds,
                     progress: { epoch, epochs, score in
+                        Diagnostics.stage("סבב \(epoch) מתוך \(epochs)")
                         Task { @MainActor in
                             self?.progress = Double(epoch) / Double(epochs)
                             self?.status = "סבב \(epoch) מתוך \(epochs)"
                         }
                     },
+                    onStep: { k in if k <= 3 || k % 20 == 0 { Diagnostics.stage("אימון, צעד \(k)") } },
                     shouldContinue: { !flag.isSet })
+                if mlxError.value != nil { return nil }
+                Diagnostics.stage("בודק")
                 model.version = version
                 let m = Metrics(version: version, date: Date(), trainCount: train.count,
                                 trainMinutes: Double(train.map(\.frames).reduce(0, +)) / 25 / 60,
@@ -180,7 +188,8 @@ final class Coach: ObservableObject {
                 guard let data = try? model.toData(), (try? vault.write(data, as: "model.safetensors")) != nil
                 else { return nil }
                 return (model, m)
-            }()
+            }
+            Diagnostics.end()
             await MainActor.run {
                 guard let self else { return }
                 UIApplication.shared.isIdleTimerDisabled = false
@@ -191,7 +200,7 @@ final class Coach: ObservableObject {
                     try? self.saveMetrics()
                     self.status = ""
                 } else {
-                    self.status = "האימון נכשל."
+                    self.status = "האימון נכשל." + (mlxError.value.map { " \(String($0.prefix(200)))" } ?? "")
                 }
             }
         }

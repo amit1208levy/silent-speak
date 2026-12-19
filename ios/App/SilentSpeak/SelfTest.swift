@@ -46,25 +46,35 @@ final class SelfTest: ObservableObject {
         let flag = stopFlag
         progress = 0
         status = "טוען הקלטות…"
+        Diagnostics.begin("בדיקה עצמית (\(recordings) הקלטות)")
         Task.detached(priority: .userInitiated) { [weak self] in
+            // An MLX error stops the training and is shown, instead of ending the app.
+            let mlxError = Diagnostics.Message()
             do {
-                let result = try SelfTest.train(recordings: recordings, seconds: seconds,
-                    progress: { epoch, epochs, score in
-                        Task { @MainActor in
-                            self?.progress = Double(epoch) / Double(epochs)
-                            self?.status = "סבב \(epoch) מתוך \(epochs) · שגיאות אותיות \(Int((score * 100).rounded()))%"
-                        }
-                    },
-                    shouldContinue: { !flag.isSet })
+                let result = try Diagnostics.guarded(mlxError, stop: { flag.set(true) }) {
+                    try SelfTest.train(recordings: recordings, seconds: seconds,
+                        progress: { epoch, epochs, score in
+                            Diagnostics.stage("סבב \(epoch) מתוך \(epochs)")
+                            Task { @MainActor in
+                                self?.progress = Double(epoch) / Double(epochs)
+                                self?.status = "סבב \(epoch) מתוך \(epochs) · שגיאות אותיות \(Int((score * 100).rounded()))%"
+                            }
+                        },
+                        shouldContinue: { !flag.isSet })
+                }
+                if let message = mlxError.value { throw Diagnostics.Failure(message: message) }
+                Diagnostics.end()
                 await MainActor.run {
                     self?.results.insert(result, at: 0)
                     self?.status = ""
                     self?.running = false
                 }
             } catch {
+                Diagnostics.failed("\(error)")
+                Diagnostics.end()
                 await MainActor.run {
                     self?.failed = true
-                    self?.status = "הבדיקה נכשלה."
+                    self?.status = "הבדיקה נכשלה: \(String("\(error)".prefix(200)))"
                     self?.running = false
                 }
             }
@@ -77,7 +87,9 @@ final class SelfTest: ObservableObject {
         guard let url = Bundle.main.url(forResource: "selftest", withExtension: "safetensors") else {
             throw ModelError.badFile
         }
+        Diagnostics.stage("טוען קובץ הקלטות")
         let (arrays, meta) = try loadArraysAndMetadata(url: url)
+        Diagnostics.stage("ממיר הקלטות")
         func list(_ key: String) throws -> [String] {
             try JSONDecoder().decode([String].self, from: Data((meta[key] ?? "[]").utf8))
         }
@@ -95,8 +107,12 @@ final class SelfTest: ObservableObject {
         let candidates = try list("candidates")
         let vocab = PersonalModel.buildVocab(texts.values)
 
+        Diagnostics.stage("מתחיל אימון: \(train.count) לאימון, \(dev.count) לבחירה, \(test.count) למבחן")
         let (model, info) = Trainer.fit(train: train, dev: dev, vocab: vocab, maxSeconds: seconds,
-                                        progress: progress, shouldContinue: shouldContinue)
+                                        progress: progress,
+                                        onStep: { k in if k <= 3 || k % 20 == 0 { Diagnostics.stage("אימון, צעד \(k)") } },
+                                        shouldContinue: shouldContinue)
+        Diagnostics.stage("בודק על \(test.count) הקלטות")
         let r = model.evaluate(test, candidates: candidates)
         let examples = test.prefix(3).map { ($0.text, model.read($0.features)) }
         return Result(recordings: recordings, seconds: info.seconds, steps: info.steps,
