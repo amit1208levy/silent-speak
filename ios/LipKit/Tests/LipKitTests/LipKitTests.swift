@@ -222,6 +222,26 @@ private final class Counter: @unchecked Sendable {
         let p = try #require(FaceRegions.fourPoints(eyes: [left, right], nose: nose, lips: lips))
         #expect(p == [[100, 100], [160, 100], [130, 135], [130, 160]])
         #expect(FaceRegions.fourPoints(eyes: [left], nose: nose, lips: lips) == nil)
+        #expect(FaceRegions.plausible(p, lipWidth: FaceRegions.lipWidth(lips)))
+        // Eyes three times too far apart for the mouth: not a face.
+        let far = try #require(FaceRegions.fourPoints(eyes: [left.map { $0 + SIMD2(120, 0) }, right], nose: nose, lips: lips))
+        #expect(!FaceRegions.plausible(far, lipWidth: FaceRegions.lipWidth(lips)))
+    }
+
+    @Test func steadinessLeavesOutSuddenJumps() {
+        var s = FaceSteadiness()
+        func face(_ eyes: Float) -> FacePoints { [SIMD2(100, 100), SIMD2(100 + eyes, 100), SIMD2(130, 135), SIMD2(130, 160)] }
+        var t = 0.0
+        for _ in 0..<10 { let ok = s.accept(face(60), at: t); #expect(ok); t += 0.1 }
+        let wrong = s.accept(face(150), at: t)      // a wrong frame
+        #expect(!wrong)
+        t += 0.1
+        let back = s.accept(face(64), at: t)        // back to the face
+        #expect(back)
+        // A real move closer, held: accepted after resetAfter.
+        var kept = false
+        for _ in 0..<20 { t += 0.1; kept = s.accept(face(100), at: t) }
+        #expect(kept)
     }
 
     @Test func resamplesToTwentyFive() {

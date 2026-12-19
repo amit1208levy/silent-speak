@@ -116,7 +116,9 @@ struct RecordView: View {
                 .stroke(.green.opacity(0.6), lineWidth: 1)
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
-            Text("מה שהמודל רואה").font(.caption2).foregroundStyle(.white)
+            Text(camera.leftOutShare > 0
+                 ? "מה שהמודל רואה · \(Int((camera.leftOutShare * 100).rounded()))% נפסלו"
+                 : "מה שהמודל רואה").font(.caption2).foregroundStyle(.white)
                 .padding(.horizontal, 4).background(.black.opacity(0.5), in: Capsule())
         }
     }
