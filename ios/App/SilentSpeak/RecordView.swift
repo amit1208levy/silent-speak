@@ -120,6 +120,11 @@ struct RecordView: View {
                  ? "מה שהמודל רואה · \(Int((camera.leftOutShare * 100).rounded()))% נפסלו"
                  : "מה שהמודל רואה").font(.caption).foregroundStyle(.white)
                 .padding(.horizontal, 4).background(.black.opacity(0.5), in: Capsule())
+            if !camera.leftOutWhy.isEmpty {
+                Text(camera.leftOutWhy).font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .padding(.horizontal, 4).background(.black.opacity(0.5), in: Capsule())
+            }
         }
     }
 

@@ -79,7 +79,7 @@ so the tests run on Linux and the macOS job only builds the app.
 
 ## Local development
 
-On a Mac with Xcode 26 or later: `brew install xcodegen`, `cd ios/App`,
+On a Mac with Xcode 27 or later (the iOS 27 SDK, which App Store Connect requires from April 2027): `brew install xcodegen`, `cd ios/App`,
 `TEAM_ID=... BUNDLE_ID=... xcodegen`, open `SilentSpeak.xcodeproj`.
 For recording, first put the encoder in the app:
 `pip install -r ios/tools/requirements-convert.txt`, then

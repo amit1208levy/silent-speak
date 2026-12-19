@@ -27,26 +27,36 @@ public enum FaceRegions {
         return points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) ? points : nil
     }
 
-    /// The mouth's width: across the lip outlines.
-    public static func lipWidth(_ lips: [SIMD2<Float>]) -> Float {
-        let xs = lips.map(\.x)
-        return (xs.max() ?? 0) - (xs.min() ?? 0)
+    /// The face's proportions, measured along and across the line through
+    /// the eyes, so that a tilted head (or a picture that is turned) measures
+    /// the same: the eye distance in mouth widths, and how far the mouth is
+    /// below the eyes in eye distances. nil when the eyes are on one spot.
+    public static func proportions(_ p: FacePoints, lips: [SIMD2<Float>]) -> (mouthWidths: Float, drop: Float)? {
+        guard p.count == 4, !lips.isEmpty else { return nil }
+        let eyes = p[1] - p[0]
+        let between = (eyes.x * eyes.x + eyes.y * eyes.y).squareRoot()
+        guard between > 0, between.isFinite else { return nil }
+        let along = eyes / between
+        let across = lips.map { $0.x * along.x + $0.y * along.y }
+        let width = (across.max() ?? 0) - (across.min() ?? 0)
+        guard width > 0 else { return nil }
+        let toMouth = p[3] - (p[0] + p[1]) / 2
+        let down = abs(toMouth.x * along.y - toMouth.y * along.x)
+        return (between / width, down / between)
     }
 
     /// Whether the four points have a face's proportions: the eyes about one
     /// to two mouth widths apart, and the mouth about one eye distance below
-    /// the eyes. Frames where the face finder got the face wrong (it can, for
-    /// a moment) fail this and are left out; their crop then comes from the
-    /// frames around them.
-    public static func plausible(_ p: FacePoints, lipWidth: Float) -> Bool {
-        guard p.count == 4, lipWidth > 0 else { return false }
-        let eyes = p[1] - p[0]
-        let between = (eyes.x * eyes.x + eyes.y * eyes.y).squareRoot()
-        guard between > 0 else { return false }
-        let mid = (p[0] + p[1]) / 2
-        let down = ((p[3] - mid).x * (p[3] - mid).x + (p[3] - mid).y * (p[3] - mid).y).squareRoot()
-        let mouthWidths = between / lipWidth, drop = down / between
-        return (0.8...2.5).contains(mouthWidths) && (0.6...1.8).contains(drop)
+    /// the eyes (with room on both sides for faces and for the face finder's
+    /// own spread). Frames where the face finder got the face wrong (it can,
+    /// for a moment) fail this and are left out; their crop then comes from
+    /// the frames around them.
+    public static let mouthWidthsRange: ClosedRange<Float> = 0.6...3.0
+    public static let dropRange: ClosedRange<Float> = 0.5...2.0
+
+    public static func plausible(_ p: FacePoints, lips: [SIMD2<Float>]) -> Bool {
+        guard let r = proportions(p, lips: lips) else { return false }
+        return mouthWidthsRange.contains(r.mouthWidths) && dropRange.contains(r.drop)
     }
 }
 
