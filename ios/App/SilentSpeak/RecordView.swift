@@ -44,7 +44,7 @@ struct RecordView: View {
                 ZStack(alignment: .topLeading) {
                     CameraPreview(session: camera.session)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 240)
+                        .frame(height: showMouth ? 320 : 240)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     Label(camera.faceFound ? "רואה את הפנים" : "לא רואה פנים",
                           systemImage: camera.faceFound ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -106,17 +106,19 @@ struct RecordView: View {
                     Color.black.overlay { Image(systemName: "mouth").foregroundStyle(.gray) }
                 }
             }
-            .frame(width: 110, height: 110)
+            .frame(width: 180, height: 180)
             .overlay {
                 // The mouth should sit around the middle, and stay there.
                 Path { p in
-                    p.move(to: CGPoint(x: 55, y: 45)); p.addLine(to: CGPoint(x: 55, y: 65))
-                    p.move(to: CGPoint(x: 45, y: 55)); p.addLine(to: CGPoint(x: 65, y: 55))
+                    p.move(to: CGPoint(x: 90, y: 75)); p.addLine(to: CGPoint(x: 90, y: 105))
+                    p.move(to: CGPoint(x: 75, y: 90)); p.addLine(to: CGPoint(x: 105, y: 90))
                 }
                 .stroke(.green.opacity(0.6), lineWidth: 1)
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
-            Text("מה שהמודל רואה").font(.caption2).foregroundStyle(.white)
+            Text(camera.leftOutShare > 0
+                 ? "מה שהמודל רואה · \(Int((camera.leftOutShare * 100).rounded()))% נפסלו"
+                 : "מה שהמודל רואה").font(.caption).foregroundStyle(.white)
                 .padding(.horizontal, 4).background(.black.opacity(0.5), in: Capsule())
         }
     }

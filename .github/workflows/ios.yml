@@ -84,8 +84,10 @@ jobs:
 
   # The iPhone app. On pull requests it is built without signing; on main
   # (or when started by hand) it is signed and uploaded to TestFlight.
+  # Does not wait for the LipKit tests (about 10 minutes): they run alongside,
+  # and a pull request is merged only once both are green.
   app:
-    needs: [lipkit, encoder]
+    needs: [encoder]
     runs-on: macos-26
     timeout-minutes: 60
     env:

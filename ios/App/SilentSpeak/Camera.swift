@@ -32,6 +32,14 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     private var wantMouth = false
     /// Recent face points (time, points) for the live crop's smoothing.
     private var recent: [(Double, FacePoints)] = []
+    /// Leaves out frames where the face finder got the size of the face wrong.
+    private var steady = FaceSteadiness()
+    private var lastSeen = -Double.infinity
+    /// The last 30 checks: whether a found face was left out.
+    private var leftOut: [Bool] = []
+    private var leftOutShareSeen = 0.0
+    /// Share of recent frames left out as wrong (shown under the mouth view).
+    @Published private(set) var leftOutShare = 0.0
 
     /// Longest recording: a sentence, not a speech (also caps the memory used).
     static let maxSeconds = 8.0
@@ -136,14 +144,32 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         // Between recordings the face check only drives the indicator: every
         // third frame is enough and keeps the phone cooler.
         guard isRecording || frameCount % 3 == 0 else { return }
-        let face = Self.facePoints(buffer)
-        if (face != nil) != lastFace {
-            lastFace = face != nil
-            let found = lastFace
-            DispatchQueue.main.async { self.faceFound = found }
+        let found = Self.facePoints(buffer)
+        if (found != nil) != lastFace {
+            lastFace = found != nil
+            let f = lastFace
+            DispatchQueue.main.async { self.faceFound = f }
         }
         let t = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
-        if showMouth, frameCount % 3 == 0 { updateMouthView(buffer, face: face, time: t) }
+        // A face lost for a while may come back at another size.
+        if found != nil, t - lastSeen > 1 { steady.reset() }
+        var face = found?.points
+        if let f = found {
+            lastSeen = t
+            // Wrong proportions, or a sudden jump in size: left out.
+            let keep = f.plausible && steady.accept(f.points, at: t)
+            if !keep { face = nil }
+            leftOut.append(!keep)
+            if leftOut.count > 30 { leftOut.removeFirst() }
+            let share = Double(leftOut.filter { $0 }.count) / Double(leftOut.count)
+            if abs(share - leftOutShareSeen) >= 0.05 || (share == 0) != (leftOutShareSeen == 0) {
+                leftOutShareSeen = share
+                DispatchQueue.main.async { self.leftOutShare = share }
+            }
+        }
+        if showMouth, frameCount % 3 == 0, found == nil || face != nil {
+            updateMouthView(buffer, face: face, time: t)
+        }
         guard isRecording else { return }
         if let first = times.first, t - first > Self.maxSeconds {
             if !capped {
@@ -199,7 +225,8 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
 
     /// Vision's face regions reduced to the model's four points, in pixels
     /// with y down. nil when there is no face.
-    static func facePoints(_ buffer: CVPixelBuffer) -> FacePoints? {
+    /// The four face points, and whether they have a face's proportions.
+    static func facePoints(_ buffer: CVPixelBuffer) -> (points: FacePoints, plausible: Bool)? {
         let request = VNDetectFaceLandmarksRequest()
         let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up)
         guard (try? handler.perform([request])) != nil,
@@ -214,7 +241,9 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             // Vision's origin is bottom left.
             r.pointsInImage(imageSize: size).map { SIMD2(Float($0.x), Float(CGFloat(h) - $0.y)) }
         }
-        return FaceRegions.fourPoints(eyes: [px(leftEye), px(rightEye)], nose: px(nose), lips: px(outer) + px(inner))
+        let lips = px(outer) + px(inner)
+        guard let p = FaceRegions.fourPoints(eyes: [px(leftEye), px(rightEye)], nose: px(nose), lips: lips) else { return nil }
+        return (p, FaceRegions.plausible(p, lipWidth: FaceRegions.lipWidth(lips)))
     }
 }
 

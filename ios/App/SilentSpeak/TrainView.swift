@@ -7,6 +7,7 @@ struct TrainView: View {
     @EnvironmentObject var coach: Coach
     @State private var minutes = 5.0
     @State private var confirmErase = false
+    @State private var confirmOld = false
     @State private var fromScratch = false
 
     var body: some View {
@@ -91,6 +92,17 @@ struct TrainView: View {
                 Text("המבחן נעשה רק על משפטים שהמודל לא התאמן עליהם. \"משפט נכון\" הוא כמה פעמים המשפט הקרוב ביותר היה הנכון.")
             }
 
+            if !coach.oldEntries.isEmpty {
+                Section {
+                    Button("מחק \(coach.oldEntries.count) הקלטות ישנות", role: .destructive) { confirmOld = true }
+                        .disabled(coach.training)
+                } header: {
+                    Text("הקלטות מלפני תיקון זיהוי הפנים")
+                } footer: {
+                    Text("בהקלטות שלפני העדכון חלק מהפריימים נחתכו רחב מדי (כל הפנים במקום השפתיים). כדאי להקליט חדשות ואז למחוק את הישנות, ולאמן מאפס.")
+                }
+            }
+
             Section("עוד") {
                 NavigationLink("כל המשפטים") { SentencesView() }
                 Button("מחק את כל ההקלטות והמודל", role: .destructive) { confirmErase = true }
@@ -100,6 +112,13 @@ struct TrainView: View {
         .navigationTitle("אימון")
         .confirmationDialog("למחוק הכול? אי אפשר לשחזר.", isPresented: $confirmErase, titleVisibility: .visible) {
             Button("מחק הכול", role: .destructive) { coach.eraseAll() }
+        }
+        .confirmationDialog("למחוק את \(coach.oldEntries.count) ההקלטות הישנות? אי אפשר לשחזר. ההקלטות החדשות נשארות.",
+                            isPresented: $confirmOld, titleVisibility: .visible) {
+            Button("מחק את הישנות", role: .destructive) {
+                coach.deleteOld()
+                fromScratch = true
+            }
         }
     }
 

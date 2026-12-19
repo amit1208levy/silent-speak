@@ -26,6 +26,68 @@ public enum FaceRegions {
         let points = [e[0], e[1], mean(base), mean(lips)]
         return points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) ? points : nil
     }
+
+    /// The mouth's width: across the lip outlines.
+    public static func lipWidth(_ lips: [SIMD2<Float>]) -> Float {
+        let xs = lips.map(\.x)
+        return (xs.max() ?? 0) - (xs.min() ?? 0)
+    }
+
+    /// Whether the four points have a face's proportions: the eyes about one
+    /// to two mouth widths apart, and the mouth about one eye distance below
+    /// the eyes. Frames where the face finder got the face wrong (it can, for
+    /// a moment) fail this and are left out; their crop then comes from the
+    /// frames around them.
+    public static func plausible(_ p: FacePoints, lipWidth: Float) -> Bool {
+        guard p.count == 4, lipWidth > 0 else { return false }
+        let eyes = p[1] - p[0]
+        let between = (eyes.x * eyes.x + eyes.y * eyes.y).squareRoot()
+        guard between > 0 else { return false }
+        let mid = (p[0] + p[1]) / 2
+        let down = ((p[3] - mid).x * (p[3] - mid).x + (p[3] - mid).y * (p[3] - mid).y).squareRoot()
+        let mouthWidths = between / lipWidth, drop = down / between
+        return (0.8...2.5).contains(mouthWidths) && (0.6...1.8).contains(drop)
+    }
+}
+
+/// Leaves out a frame whose face is suddenly much bigger or smaller than in
+/// the frames just before (the face finder sometimes gets it wrong for a few
+/// frames). A real change of size, held for longer than `resetAfter`
+/// seconds, is accepted.
+public struct FaceSteadiness: Sendable {
+    public var window = 15
+    public var tolerance: Float = 0.3
+    public var resetAfter = 1.5
+    private var sizes: [Float] = []
+    private var rejectedSince: Double?
+
+    public init() {}
+
+    public mutating func reset() {
+        sizes.removeAll()
+        rejectedSince = nil
+    }
+
+    /// Whether to keep this frame's points (t in seconds).
+    public mutating func accept(_ p: FacePoints, at t: Double) -> Bool {
+        let d = p[1] - p[0]
+        let size = (d.x * d.x + d.y * d.y).squareRoot()
+        defer { if sizes.count > window { sizes.removeFirst(sizes.count - window) } }
+        guard !sizes.isEmpty else { sizes = [size]; return true }
+        let median = sizes.sorted()[sizes.count / 2]
+        if abs(size / median - 1) <= tolerance {
+            sizes.append(size)
+            rejectedSince = nil
+            return true
+        }
+        if let since = rejectedSince, t - since >= resetAfter {
+            sizes = [size]
+            rejectedSince = nil
+            return true
+        }
+        if rejectedSince == nil { rejectedSince = t }
+        return false
+    }
 }
 
 public enum Resample {

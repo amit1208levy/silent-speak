@@ -70,6 +70,7 @@ final class Coach: ObservableObject {
         let text = Bundle.main.url(forResource: "he", withExtension: "txt")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         bank = SentenceBank(text: text)
+        _ = Self.faceCheckSince
         do {
             vault = try Vault()
             load()
@@ -226,6 +227,32 @@ final class Coach: ObservableObject {
         entries.removeAll { $0.id == entry.id }
         try? saveIndex()
         if entry.isTest { rescoreAll() }
+    }
+
+    /// When a version that leaves out wrong face frames first ran on this
+    /// phone. Recordings from before it were cut partly from wrong face
+    /// points (some frames show the whole face instead of the mouth).
+    static let faceCheckSince: Date = {
+        let key = "faceCheckSince"
+        if let d = UserDefaults.standard.object(forKey: key) as? Date { return d }
+        let now = Date()
+        UserDefaults.standard.set(now, forKey: key)
+        return now
+    }()
+
+    /// Recordings made before the face check.
+    var oldEntries: [Entry] { entries.filter { $0.date < Self.faceCheckSince } }
+
+    /// Deletes the recordings made before the face check; the model and
+    /// scores stay (train again, from scratch, to leave them behind too).
+    func deleteOld() {
+        guard !training else { return }
+        let old = oldEntries
+        for e in old { try? vault?.delete("\(e.id).rec") }
+        let ids = Set(old.map(\.id))
+        entries.removeAll { ids.contains($0.id) }
+        try? saveIndex()
+        rescoreAll()
     }
 
     /// Everything on this phone: recordings, models, scores and the key.
