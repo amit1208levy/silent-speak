@@ -101,8 +101,8 @@ public enum Trainer {
     /// epoch; onStep(steps done) after each optimiser step; return false from
     /// shouldContinue to stop early (checked after every step). device, when
     /// given, is asked before every step which device to run it on (nil: the
-    /// default one); the app moves to the CPU when it goes to the background,
-    /// where iOS does not let an iPhone use the GPU.
+    /// default one, or the CPU while `Compute.inBackground`, where iOS does
+    /// not let an iPhone use the GPU).
     ///
     /// With `from`, training continues from that model (when its vocabulary
     /// and sizes match; otherwise it starts from scratch), with a gentler,
@@ -118,7 +118,7 @@ public enum Trainer {
         precondition(!train.isEmpty, "nothing to train on")
         func onDevice<R>(_ body: () -> R) -> R {
             if let d = device?() { return Device.withDefaultDevice(d, body) }
-            return body()
+            return Compute.run(body)
         }
         MLXRandom.seed(seed)
         var rng = SeededRandom(seed: seed)
@@ -129,8 +129,10 @@ public enum Trainer {
             p.vocab == vocab && p.head.inputSize == width && p.head.hiddenSize == hiddenSize ? p : nil
         }
         if let base {
-            head.update(parameters: ModuleParameters.unflattened(base.head.parameters().flattened().map { ($0.0, $0.1 * 1) }))
-            eval(head)
+            onDevice {
+                head.update(parameters: ModuleParameters.unflattened(base.head.parameters().flattened().map { ($0.0, $0.1 * 1) }))
+                eval(head)
+            }
         }
         let batchSize = train.count >= 64 ? 16 : 8
         let stepsPerEpoch = (train.count + batchSize - 1) / batchSize
@@ -156,8 +158,11 @@ public enum Trainer {
             head.train(false)
             best = onDevice { model.evaluate(dev)?.cer } ?? .infinity
             bestEpoch = -1
-            bestParams = head.parameters().flattened().map { ($0.0, $0.1 * 1) }
-            eval(bestParams.map(\.1))
+            bestParams = onDevice {
+                let p = head.parameters().flattened().map { ($0.0, $0.1 * 1) }
+                eval(p.map(\.1))
+                return p
+            }
         }
 
         func runEpoch(_ epoch: Int, _ epochs: Int) {
@@ -228,7 +233,7 @@ public enum Trainer {
         }
         head.update(parameters: ModuleParameters.unflattened(bestParams))
         head.train(false)
-        eval(head)
+        onDevice { eval(head) }
         return (model, TrainInfo(epochs: epochs, plannedEpochs: planned, bestEpoch: bestEpoch + 1,
                                  seconds: Date().timeIntervalSince(started), steps: steps,
                                  continued: base != nil, keptPrevious: base != nil && bestEpoch < 0))

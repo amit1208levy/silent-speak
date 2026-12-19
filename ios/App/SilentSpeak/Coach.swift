@@ -275,6 +275,8 @@ final class Coach: ObservableObject {
     /// and keeps the best model so far, as before.
     func moved(active: Bool, background: Bool) {
         away.set(!active)
+        // Every piece of MLX work checks this just before it starts.
+        Compute.inBackground = !active
         guard training, background else { return }
         if #available(iOS 26.0, *), let bg = self.background as? BackgroundTraining, bg.running {
             Diagnostics.stage("ממשיך ברקע על המעבד")
@@ -311,8 +313,8 @@ final class Coach: ObservableObject {
         }
         let bg = background
         Task.detached(priority: .userInitiated) { [weak self] in
-            let mlxError = Diagnostics.Message()
-            let result: (PersonalModel, Metrics)? = Diagnostics.guarded(mlxError, stop: { flag.set(true) }) {
+            func attempt(_ mlxError: Diagnostics.Message) -> (PersonalModel, Metrics)? {
+              Diagnostics.guarded(mlxError, stop: { flag.set(true) }) {
                 func load(_ es: [Entry]) -> [Sample] { es.compactMap { Coach.sample(vault, $0) } }
                 Diagnostics.stage("טוען הקלטות")
                 // Everything is read now: the phone may be locked by the end
@@ -365,7 +367,22 @@ final class Coach: ObservableObject {
                 // score them all on the same test recordings.
                 if info.keptPrevious != true { try? vault.write(data, as: Coach.versionFile(model.version)) }
                 return (model, m)
+              }
             }
+            var mlxError = Diagnostics.Message()
+            var result = attempt(mlxError)
+            // iOS refused GPU work because the app had just left the screen
+            // (a piece of work that started a moment before): train again,
+            // all on the CPU, in the same background task.
+            if result == nil, let e = mlxError.value, Compute.isBackgroundRefusal(e) {
+                Diagnostics.stage("חוזר על האימון על המעבד")
+                Task { @MainActor in self?.status = "ממשיך על המעבד…"; self?.progress = 0 }
+                flag.set(false)
+                mlxError = Diagnostics.Message()
+                let again = mlxError
+                result = Device.withDefaultDevice(.cpu) { attempt(again) }
+            }
+            let failure = mlxError.value
             Diagnostics.end()
             await MainActor.run {
                 if #available(iOS 26.0, *) {
@@ -384,7 +401,7 @@ final class Coach: ObservableObject {
                     self.status = result.1.info.keptPrevious == true
                         ? "המודל הקודם נשאר: המודל החדש לא יצא טוב יותר בבדיקה." : ""
                 } else {
-                    self.status = "האימון נכשל." + (mlxError.value.map { " \(String($0.prefix(200)))" } ?? "")
+                    self.status = "האימון נכשל." + (failure.map { " \(String($0.prefix(200)))" } ?? "")
                 }
             }
         }

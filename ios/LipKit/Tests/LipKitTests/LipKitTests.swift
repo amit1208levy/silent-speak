@@ -236,6 +236,17 @@ private final class Counter: @unchecked Sendable {
         #expect(FaceRegions.plausible(turned, lips: lips.map(turn)))
     }
 
+    @Test func backgroundRefusalIsRecognised() {
+        // As iOS reported it on the phone (a training step after the app left).
+        let msg = "Command buffer execution failed: [METAL] Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)."
+        #expect(Compute.isBackgroundRefusal(msg))
+        #expect(!Compute.isBackgroundRefusal("[METAL] Command buffer execution failed: Caused GPU Timeout Error"))
+        Compute.inBackground = true
+        let v = Compute.run { (MLXArray([1, 2, 3] as [Float]) * 2).sum().item(Float.self) }
+        Compute.inBackground = false
+        #expect(v == 12)
+    }
+
     @Test func mouthScaleFindsAWrongCrop() throws {
         // The mean face itself: the mouth comes out its own width.
         let ref = MouthCrop.reference

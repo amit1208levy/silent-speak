@@ -66,15 +66,17 @@ public final class PersonalModel {
 
     /// Log-probabilities of every output at every frame: (T, outputs).
     public func logProbs(_ f: Features) -> MLXArray {
-        let x = MLXArray(f.values, [1, f.frames, f.width])
-        let lp = head(x, lengths: [f.frames])[0]
-        eval(lp)
-        return lp
+        Compute.run {
+            let x = MLXArray(f.values, [1, f.frames, f.width])
+            let lp = head(x, lengths: [f.frames])[0]
+            eval(lp)
+            return lp
+        }
     }
 
     /// Greedy CTC: the best output at each frame, repeats merged, blanks dropped.
     public func decode(_ lp: MLXArray) -> String {
-        let best = argMax(lp, axis: -1).asArray(Int32.self)
+        let best = Compute.run { argMax(lp, axis: -1).asArray(Int32.self) }
         var out = "", prev: Int32 = 0
         for b in best {
             if b != prev && b != 0 { out += vocab[Int(b) - 1] }
@@ -98,8 +100,10 @@ public final class PersonalModel {
         for start in stride(from: 0, to: cands.count, by: 256) {
             let chunk = Array(cands[start..<min(start + 256, cands.count)])
             let tg = CTCTargets(targets: chunk.map(\.1), inputLengths: Array(repeating: frames, count: chunk.count), frames: frames)
-            let batch = broadcast(expandedDimensions(lp, axis: 0), to: [chunk.count, frames, lp.dim(1)])
-            let nll = CTC.nll(batch, tg).asArray(Float.self)
+            let nll = Compute.run {
+                let batch = broadcast(expandedDimensions(lp, axis: 0), to: [chunk.count, frames, lp.dim(1)])
+                return CTC.nll(batch, tg).asArray(Float.self)
+            }
             for (c, v) in zip(chunk, nll) where v.isFinite && v < 1e8 { out.append(Ranked(text: c.0, nll: v, p: 0)) }
         }
         out.sort { $0.nll < $1.nll }
@@ -129,7 +133,7 @@ public final class PersonalModel {
         else { throw ModelError.badFile }
         let head = Head(outputs: vocab.count + 1, inputSize: input, hiddenSize: hidden)
         try head.update(parameters: ModuleParameters.unflattened(arrays), verify: .all)
-        eval(head)
+        Compute.run { eval(head) }
         return PersonalModel(vocab: vocab, head: head, version: Int(meta["version"] ?? "") ?? 0)
     }
 }
