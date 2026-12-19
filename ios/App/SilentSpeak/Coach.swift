@@ -129,8 +129,29 @@ final class Coach: ObservableObject {
     }
 
     /// Clips waiting to be processed (the screen moves on at once).
-    @Published private(set) var pending = 0
+    @Published private(set) var pending = 0 {
+        didSet { holdWhileProcessing() }
+    }
     private var tail: Task<Void, Never>?
+    private var processing: UIBackgroundTaskIdentifier = .invalid
+
+    /// Asks iOS for time to finish the queued clips if the app goes to the
+    /// background meanwhile (about half a minute), so they are not lost.
+    private func holdWhileProcessing() {
+        if pending > 0, processing == .invalid {
+            processing = UIApplication.shared.beginBackgroundTask(withName: "clips") { [weak self] in
+                self?.endProcessingHold()
+            }
+        } else if pending == 0 {
+            endProcessingHold()
+        }
+    }
+
+    private func endProcessingHold() {
+        guard processing != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(processing)
+        processing = .invalid
+    }
 
     /// Queues a clip: it is cropped at once (which frees the camera frames),
     /// then encoded in order; with text it is saved, without it only read.
@@ -182,10 +203,19 @@ final class Coach: ObservableObject {
     /// while it is training.
     func read(_ features: Features, truth: String? = nil) -> Reading? {
         guard !training, let model else { return nil }
-        let lp = model.logProbs(features)
-        let closest = model.rank(features, candidates: candidates, top: 3, logProbs: lp)
-        let right = truth.map { t in closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(t) } ?? false }
-        return Reading(text: model.decode(lp), closest: closest, right: right)
+        let cands = candidates
+        // Not on the GPU when the app is not in front: iOS would end it.
+        return onDevice {
+            let lp = model.logProbs(features)
+            let closest = model.rank(features, candidates: cands, top: 3, logProbs: lp)
+            let right = truth.map { t in closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(t) } ?? false }
+            return Reading(text: model.decode(lp), closest: closest, right: right)
+        }
+    }
+
+    /// Runs MLX work on the CPU while the app is not in front, else on the GPU.
+    private func onDevice<R>(_ body: () -> R) -> R {
+        away.isSet ? Device.withDefaultDevice(.cpu, body) : body()
     }
 
     func delete(_ entry: Entry) {
@@ -314,7 +344,8 @@ final class Coach: ObservableObject {
     private func rescoreTests() {
         guard let model, let vault, !metrics.isEmpty else { return }
         let samples = testEntries.compactMap { Coach.sample(vault, $0) }
-        metrics[metrics.count - 1].test = model.evaluate(samples, candidates: candidates)
+        let cands = candidates
+        metrics[metrics.count - 1].test = onDevice { model.evaluate(samples, candidates: cands) }
         try? saveMetrics()
     }
 

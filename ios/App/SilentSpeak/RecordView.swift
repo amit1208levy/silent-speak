@@ -19,8 +19,10 @@ struct RecordView: View {
 
     @EnvironmentObject var coach: Coach
     @EnvironmentObject var camera: Camera
-    @State private var mode = Mode.train
-    @State private var sentence = ""
+    // Kept when iOS closes the app in the background (it does, to free
+    // memory), so coming back shows the same mode and sentence.
+    @SceneStorage("record.mode") private var mode = Mode.train
+    @SceneStorage("record.sentence") private var sentence = ""
     @State private var pressing = false
     @State private var startedAt = Date()
     @State private var message = ""
@@ -71,7 +73,7 @@ struct RecordView: View {
         .navigationTitle("מצלמה")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            if sentence.isEmpty { sentence = coach.prompt(test: mode == .test) }
+            if sentence.isEmpty, mode != .free { sentence = coach.prompt(test: mode == .test) }
             camera.autoStop = { if camera.recording { stop() } }
             camera.start()
         }

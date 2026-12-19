@@ -7,6 +7,7 @@ struct SilentSpeakApp: App {
     @StateObject private var camera = Camera()
     @Environment(\.scenePhase) private var phase
     @State private var problem = Diagnostics.problem()
+    @SceneStorage("tab") private var tab = 0
 
     init() {
         Diagnostics.setUp()
@@ -14,11 +15,13 @@ struct SilentSpeakApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TabView {
+            TabView(selection: $tab) {
                 NavigationStack { RecordView() }
                     .tabItem { Label("מצלמה", systemImage: "mouth") }
+                    .tag(0)
                 NavigationStack { TrainView() }
                     .tabItem { Label("אימון", systemImage: "brain") }
+                    .tag(1)
             }
             .environmentObject(coach)
             .environmentObject(camera)
