@@ -15,10 +15,8 @@ struct SilentSpeakApp: App {
     var body: some Scene {
         WindowGroup {
             TabView {
-                NavigationStack { RecordView(test: false) }
-                    .tabItem { Label("הקלטה", systemImage: "mouth") }
-                NavigationStack { RecordView(test: true) }
-                    .tabItem { Label("מבחן", systemImage: "checkmark.circle") }
+                NavigationStack { RecordView() }
+                    .tabItem { Label("מצלמה", systemImage: "mouth") }
                 NavigationStack { TrainView() }
                     .tabItem { Label("אימון", systemImage: "brain") }
             }

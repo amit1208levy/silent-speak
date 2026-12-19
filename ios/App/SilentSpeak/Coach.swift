@@ -134,11 +134,19 @@ final class Coach: ObservableObject {
         try vault.write(try r.toData(), as: "\(r.id).rec")
         entries.append(Entry(id: r.id, text: r.text, date: r.date, frames: features.frames))
         try saveIndex()
+        let reading = read(features, truth: r.isTest ? text : nil)
+        if r.isTest, reading != nil { rescoreTests() }
+        return reading
+    }
+
+    /// What the model reads in a clip, without keeping it: the letters it
+    /// sees, and the closest sentences. nil while there is no model, or
+    /// while it is training.
+    func read(_ features: Features, truth: String? = nil) -> Reading? {
         guard !training, let model else { return nil }
         let lp = model.logProbs(features)
         let closest = model.rank(features, candidates: candidates, top: 3, logProbs: lp)
-        let right = r.isTest ? closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(text) } : nil
-        if r.isTest { rescoreTests() }
+        let right = truth.map { t in closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(t) } ?? false }
         return Reading(text: model.decode(lp), closest: closest, right: right)
     }
 
