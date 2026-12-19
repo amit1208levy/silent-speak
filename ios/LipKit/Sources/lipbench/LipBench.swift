@@ -2,6 +2,11 @@
 // with the Python numbers and to time training on a machine.
 //
 //   lipbench FEATURES.safetensors [--seconds 300] N [N ...]
+//   lipbench FEATURES.safetensors [--seconds 300] --continue A B [--lr 1e-3] [--steps 600]
+//
+// --continue: train on the first A clips from scratch, then on the first B
+// (A included) both from scratch and continuing from the first model, and
+// once more continuing on the same B (a second training without new clips).
 //
 // The file holds one float16 array per clip and two metadata entries:
 // "order" (JSON list of clip names, the first 195 are the test set) and
@@ -31,6 +36,16 @@ struct LipBench {
             seconds = Double(args[i + 1]) ?? seconds
             args.removeSubrange(i...(i + 1))
         }
+        func option(_ name: String) -> String? {
+            guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+            defer { args.removeSubrange(i...(i + 1)) }
+            return args[i + 1]
+        }
+        var settings = ContinueSettings()
+        if let v = option("--lr").flatMap(Float.init) { settings.maxLR = v }
+        if let v = option("--steps").flatMap(Int.init) { settings.steps = v }
+        let continueMode = args.contains("--continue")
+        args.removeAll { $0 == "--continue" }
         let sizes = args.compactMap(Int.init)
 
         let (arrays, meta) = try loadArraysAndMetadata(url: URL(fileURLWithPath: path))
@@ -46,6 +61,35 @@ struct LipBench {
         let vocab = PersonalModel.buildVocab(texts.values)
         let candidates = Array(texts.values)
         say("device:", Device.defaultDevice(), "| test clips:", test.count, "| vocab:", vocab.count)
+
+        func split(_ n: Int) -> ([Sample], [Sample]) {
+            let names = Array(pool.prefix(n))
+            let dev = n >= 50 ? names.filter(Split.isDev) : []
+            return (names.filter { !dev.contains($0) }.compactMap(sample), dev.compactMap(sample))
+        }
+        func report(_ label: String, _ model: PersonalModel, _ info: TrainInfo) {
+            let r = model.evaluate(test, candidates: candidates)!
+            say(String(format: "%@ | test CER %.1f%% WER %.1f%% | right sentence %.1f%% | %d epochs, %d steps, %.0fs | kept previous: %@",
+                       label, 100 * r.cer, 100 * r.wer, 100 * (r.sentenceAccuracy ?? 0), info.epochs, info.steps,
+                       info.seconds, (info.keptPrevious ?? false) ? "yes" : "no"))
+        }
+        if continueMode {
+            guard sizes.count == 2 else { fail("--continue needs A and B") }
+            say("continue settings: lr", settings.maxLR, "steps", settings.steps, "| budget", seconds, "s")
+            let (trainA, devA) = split(sizes[0])
+            let (first, i1) = Trainer.fit(train: trainA, dev: devA, vocab: vocab, maxSeconds: seconds)
+            report("scratch  N=\(sizes[0])", first, i1)
+            let (trainB, devB) = split(sizes[1])
+            let (scratch, i2) = Trainer.fit(train: trainB, dev: devB, vocab: vocab, maxSeconds: seconds)
+            report("scratch  N=\(sizes[1])", scratch, i2)
+            let (cont, i3) = Trainer.fit(train: trainB, dev: devB, vocab: vocab, maxSeconds: seconds,
+                                         from: first, continuing: settings)
+            report("continue N=\(sizes[0])->\(sizes[1])", cont, i3)
+            let (again, i4) = Trainer.fit(train: trainB, dev: devB, vocab: vocab, maxSeconds: seconds,
+                                          seed: 1, from: cont, continuing: settings)
+            report("again    N=\(sizes[1]) (no new clips)", again, i4)
+            return
+        }
 
         var last: PersonalModel?
         for n in sizes {

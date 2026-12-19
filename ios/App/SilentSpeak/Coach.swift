@@ -18,7 +18,7 @@ final class Coach: ObservableObject {
     }
 
     struct Metrics: Codable, Identifiable {
-        var id: Int { version }
+        var id: String { "\(version)-\(date.timeIntervalSince1970)" }
         let version: Int
         let date: Date
         let trainCount: Int
@@ -26,6 +26,9 @@ final class Coach: ObservableObject {
         var test: Evaluation?
         let dev: Evaluation?
         let info: TrainInfo
+        /// Which test recordings `test` was measured on (see testSet()); nil
+        /// before this was kept.
+        var testSet: String? = nil
     }
 
     struct Reading: Equatable {
@@ -55,7 +58,13 @@ final class Coach: ObservableObject {
     /// install also prepares it for this phone's chip, which can take a minute.
     @Published private(set) var encoderReady = false
     @Published private(set) var encoderFailed = false
-    private let stopFlag = SelfTest.StopFlag()
+    private let stopFlag = Flag()
+    /// Set while the app is not in front: training then runs on the CPU.
+    private let away = Flag()
+    /// Keeps training going when the app goes to the background (iOS 26).
+    private var background: AnyObject?
+    /// False when iOS would not let the current training go on in the background.
+    @Published private(set) var canFinishInBackground = true
 
     init() {
         let text = Bundle.main.url(forResource: "he", withExtension: "txt")
@@ -123,8 +132,29 @@ final class Coach: ObservableObject {
     }
 
     /// Clips waiting to be processed (the screen moves on at once).
-    @Published private(set) var pending = 0
+    @Published private(set) var pending = 0 {
+        didSet { holdWhileProcessing() }
+    }
     private var tail: Task<Void, Never>?
+    private var processing: UIBackgroundTaskIdentifier = .invalid
+
+    /// Asks iOS for time to finish the queued clips if the app goes to the
+    /// background meanwhile (about half a minute), so they are not lost.
+    private func holdWhileProcessing() {
+        if pending > 0, processing == .invalid {
+            processing = UIApplication.shared.beginBackgroundTask(withName: "clips") { [weak self] in
+                self?.endProcessingHold()
+            }
+        } else if pending == 0 {
+            endProcessingHold()
+        }
+    }
+
+    private func endProcessingHold() {
+        guard processing != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(processing)
+        processing = .invalid
+    }
 
     /// Queues a clip: it is cropped at once (which frees the camera frames),
     /// then encoded in order; with text it is saved, without it only read.
@@ -167,7 +197,7 @@ final class Coach: ObservableObject {
         entries.append(Entry(id: r.id, text: r.text, date: r.date, frames: features.frames))
         try saveIndex()
         let reading = read(features, truth: r.isTest ? text : nil)
-        if r.isTest, reading != nil { rescoreTests() }
+        if r.isTest { rescoreAll() }
         return reading
     }
 
@@ -176,16 +206,26 @@ final class Coach: ObservableObject {
     /// while it is training.
     func read(_ features: Features, truth: String? = nil) -> Reading? {
         guard !training, let model else { return nil }
-        let lp = model.logProbs(features)
-        let closest = model.rank(features, candidates: candidates, top: 3, logProbs: lp)
-        let right = truth.map { t in closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(t) } ?? false }
-        return Reading(text: model.decode(lp), closest: closest, right: right)
+        let cands = candidates
+        // Not on the GPU when the app is not in front: iOS would end it.
+        return onDevice {
+            let lp = model.logProbs(features)
+            let closest = model.rank(features, candidates: cands, top: 3, logProbs: lp)
+            let right = truth.map { t in closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(t) } ?? false }
+            return Reading(text: model.decode(lp), closest: closest, right: right)
+        }
+    }
+
+    /// Runs MLX work on the CPU while the app is not in front, else on the GPU.
+    private func onDevice<R>(_ body: () -> R) -> R {
+        away.isSet ? Device.withDefaultDevice(.cpu, body) : body()
     }
 
     func delete(_ entry: Entry) {
         try? vault?.delete("\(entry.id).rec")
         entries.removeAll { $0.id == entry.id }
         try? saveIndex()
+        if entry.isTest { rescoreAll() }
     }
 
     /// Everything on this phone: recordings, models, scores and the key.
@@ -203,7 +243,24 @@ final class Coach: ObservableObject {
 
     func stopTraining() { stopFlag.set(true) }
 
-    func train(seconds: Double) {
+    /// The app left the front (or came back). Training keeps going on the CPU
+    /// if iOS gave it time to finish in the background; otherwise it stops
+    /// and keeps the best model so far, as before.
+    func moved(active: Bool, background: Bool) {
+        away.set(!active)
+        guard training, background else { return }
+        if #available(iOS 26.0, *), let bg = self.background as? BackgroundTraining, bg.running {
+            Diagnostics.stage("ממשיך ברקע על המעבד")
+        } else {
+            Diagnostics.stage("האפליקציה עברה לרקע")
+            stopTraining()
+        }
+    }
+
+    /// Trains on all training recordings. By default it continues from the
+    /// current model (faster, and the result is kept only if it does better
+    /// on the held-back recordings); fromScratch starts a new one.
+    func train(seconds: Double, fromScratch: Bool = false) {
         guard !training, let vault, trainEntries.count >= Self.minToTrain else { return }
         training = true
         stopFlag.set(false)
@@ -215,49 +272,90 @@ final class Coach: ObservableObject {
         let vocab = PersonalModel.buildVocab(bank.all + entries.map(\.text))
         let cands = candidates
         let version = (metrics.last?.version ?? 0) + 1
-        let flag = stopFlag
+        let current = model
+        let previous = fromScratch ? nil : current
+        let flag = stopFlag, away = away
         let minFit = Self.minToTrain / 2
         Diagnostics.begin("אימון (\(train.count) הקלטות)")
+        if #available(iOS 26.0, *) {
+            let bg = BackgroundTraining(title: "אימון המודל", stop: { [weak self] in self?.stopTraining() })
+            background = bg
+            canFinishInBackground = bg.start()
+        }
+        let bg = background
         Task.detached(priority: .userInitiated) { [weak self] in
             let mlxError = Diagnostics.Message()
             let result: (PersonalModel, Metrics)? = Diagnostics.guarded(mlxError, stop: { flag.set(true) }) {
                 func load(_ es: [Entry]) -> [Sample] { es.compactMap { Coach.sample(vault, $0) } }
                 Diagnostics.stage("טוען הקלטות")
+                // Everything is read now: the phone may be locked by the end
+                // (training in the background), and then files cannot be read.
                 let fit = load(train.filter { !devIDs.contains($0.id) })
                 let dev = load(train.filter { devIDs.contains($0.id) })
+                let tests = load(test)
                 guard fit.count >= minFit else { return nil }
                 Diagnostics.stage("מתחיל אימון: \(fit.count) לאימון, \(dev.count) לבחירה")
-                let (model, info) = Trainer.fit(train: fit, dev: dev, vocab: vocab, maxSeconds: seconds,
+                // In the background, MLX runs on the CPU.
+                func here<R>(_ body: () -> R) -> R { away.isSet ? Device.withDefaultDevice(.cpu, body) : body() }
+                var (model, info) = Trainer.fit(train: fit, dev: dev, vocab: vocab, maxSeconds: seconds,
+                    from: previous,
                     progress: { epoch, epochs, score in
                         Diagnostics.stage("סבב \(epoch) מתוך \(epochs)")
                         Task { @MainActor in
                             self?.progress = Double(epoch) / Double(epochs)
                             self?.status = "סבב \(epoch) מתוך \(epochs)"
+                            if #available(iOS 26.0, *) {
+                                (bg as? BackgroundTraining)?.report(epoch, of: epochs)
+                            }
                         }
                     },
                     onStep: { k in if k <= 3 || k % 20 == 0 { Diagnostics.stage("אימון, צעד \(k)") } },
-                    shouldContinue: { !flag.isSet })
+                    shouldContinue: { !flag.isSet },
+                    device: { away.isSet ? .cpu : nil })
                 if mlxError.value != nil { return nil }
                 Diagnostics.stage("בודק")
-                model.version = version
-                let m = Metrics(version: version, date: Date(), trainCount: train.count,
-                                trainMinutes: Double(train.map(\.frames).reduce(0, +)) / 25 / 60,
-                                test: model.evaluate(load(test), candidates: cands),
-                                dev: model.evaluate(dev, candidates: cands), info: info)
-                guard let data = try? model.toData(), (try? vault.write(data, as: "model.safetensors")) != nil
+                // A training from scratch that was stopped early can be worse
+                // than the model it would replace: keep whichever reads the
+                // held-back recordings better.
+                if previous == nil, let current, current.vocab == model.vocab, !dev.isEmpty,
+                   let old = here({ current.evaluate(dev)?.cer }), let new = here({ model.evaluate(dev)?.cer }),
+                   old <= new {
+                    model = current
+                    info.keptPrevious = true
+                }
+                // Kept the previous model: it keeps its version number.
+                model.version = info.keptPrevious == true ? (current?.version ?? version) : version
+                let m = here {
+                    Metrics(version: model.version, date: Date(), trainCount: train.count,
+                            trainMinutes: Double(train.map(\.frames).reduce(0, +)) / 25 / 60,
+                            test: model.evaluate(tests, candidates: cands),
+                            dev: model.evaluate(dev, candidates: cands), info: info,
+                            testSet: Coach.testSet(test))
+                }
+                guard let data = here({ try? model.toData() }), (try? vault.write(data, as: "model.safetensors")) != nil
                 else { return nil }
+                // Each version is also kept on its own, so that the chart can
+                // score them all on the same test recordings.
+                if info.keptPrevious != true { try? vault.write(data, as: Coach.versionFile(model.version)) }
                 return (model, m)
             }
             Diagnostics.end()
             await MainActor.run {
+                if #available(iOS 26.0, *) {
+                    (bg as? BackgroundTraining)?.finish(success: result != nil)
+                }
                 guard let self else { return }
                 UIApplication.shared.isIdleTimerDisabled = false
                 self.training = false
+                self.background = nil
                 if let result {
                     self.model = result.0
                     self.metrics.append(result.1)
                     try? self.saveMetrics()
-                    self.status = ""
+                    self.pruneVersions()
+                    self.rescoreAll()
+                    self.status = result.1.info.keptPrevious == true
+                        ? "המודל הקודם נשאר: המודל החדש לא יצא טוב יותר בבדיקה." : ""
                 } else {
                     self.status = "האימון נכשל." + (mlxError.value.map { " \(String($0.prefix(200)))" } ?? "")
                 }
@@ -265,12 +363,66 @@ final class Coach: ObservableObject {
         }
     }
 
-    /// Scores the current model on all test recordings again (after a new one).
-    private func rescoreTests() {
-        guard let model, let vault, !metrics.isEmpty else { return }
-        let samples = testEntries.compactMap { Coach.sample(vault, $0) }
-        metrics[metrics.count - 1].test = model.evaluate(samples, candidates: candidates)
-        try? saveMetrics()
+    // MARK: scores of every version
+
+    /// The most versions whose model is kept for the chart (about 9 MB each).
+    static let keptVersions = 20
+    nonisolated static func versionFile(_ version: Int) -> String { "model-v\(version).safetensors" }
+
+    /// Names a set of test recordings: it changes when one is added or deleted.
+    nonisolated static func testSet(_ tests: [Entry]) -> String {
+        "\(tests.count)-\(tests.last?.id ?? "")"
+    }
+
+    /// True while older versions are being scored on the current test recordings.
+    @Published private(set) var rescoring = false
+    private var rescoreAgain = false
+
+    /// Scores every kept version on all the current test recordings, so the
+    /// chart compares them on the same recordings. Versions whose model was
+    /// not kept (from before this) keep the score they had.
+    func rescoreAll() {
+        guard let vault, !training, !testEntries.isEmpty, !metrics.isEmpty else { return }
+        if rescoring { rescoreAgain = true; return }
+        let tests = testEntries, cands = candidates, away = away, current = model
+        let set = Coach.testSet(tests)
+        let todo = metrics.indices.filter { metrics[$0].testSet != set }.map { ($0, metrics[$0].version) }
+        guard !todo.isEmpty else { return }
+        rescoring = true
+        Task.detached(priority: .utility) { [weak self] in
+            let samples = tests.compactMap { Coach.sample(vault, $0) }
+            var scores: [Int: Evaluation] = [:]
+            var models: [Int: PersonalModel] = [:]
+            for (i, version) in todo {
+                let m: PersonalModel? = models[version]
+                    ?? (current?.version == version ? current : nil)
+                    ?? ((try? vault.read(Coach.versionFile(version))) ?? nil).flatMap { try? PersonalModel.from(data: $0) }
+                guard let m else { continue }
+                models[version] = m
+                let e = away.isSet ? Device.withDefaultDevice(.cpu) { m.evaluate(samples, candidates: cands) }
+                                   : m.evaluate(samples, candidates: cands)
+                if let e { scores[i] = e }
+            }
+            await MainActor.run {
+                guard let self else { return }
+                for (i, e) in scores where i < self.metrics.count {
+                    self.metrics[i].test = e
+                    self.metrics[i].testSet = set
+                }
+                try? self.saveMetrics()
+                self.rescoring = false
+                if self.rescoreAgain {
+                    self.rescoreAgain = false
+                    self.rescoreAll()
+                }
+            }
+        }
+    }
+
+    /// Keeps the models of the last keptVersions versions only.
+    private func pruneVersions() {
+        let versions = Set(metrics.map(\.version)).sorted()
+        for v in versions.dropLast(Self.keptVersions) { try? vault?.delete(Self.versionFile(v)) }
     }
 
     // MARK: storage
@@ -295,4 +447,13 @@ final class Coach: ObservableObject {
 
     private func saveIndex() throws { try vault?.write(try JSONEncoder().encode(entries), as: "index.json") }
     private func saveMetrics() throws { try vault?.write(try JSONEncoder().encode(metrics), as: "metrics.json") }
+}
+
+/// A yes/no the main thread sets and a running training reads (stop; the app
+/// is in the background).
+final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+    func set(_ v: Bool) { lock.lock(); value = v; lock.unlock() }
 }

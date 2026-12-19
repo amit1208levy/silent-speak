@@ -21,3 +21,4 @@ data/
 ios/LipKit/Packages/
 ios/LipKit/Package.resolved
 *.xcodeproj/
+ios/App/Info.plist

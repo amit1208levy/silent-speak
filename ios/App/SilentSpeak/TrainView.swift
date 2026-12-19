@@ -7,6 +7,7 @@ struct TrainView: View {
     @EnvironmentObject var coach: Coach
     @State private var minutes = 5.0
     @State private var confirmErase = false
+    @State private var fromScratch = false
 
     var body: some View {
         Form {
@@ -27,9 +28,16 @@ struct TrainView: View {
                 if coach.training {
                     ProgressView(value: coach.progress)
                     Text(coach.status).font(.footnote).foregroundStyle(.secondary)
+                    if !coach.canFinishInBackground {
+                        Text("הפעם האימון לא יוכל להמשיך ברקע: אם תצא מהאפליקציה הוא ייעצר וישמור את הטוב ביותר עד אז.")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
                     Button("עצור (שומר את הטוב ביותר עד עכשיו)", role: .destructive) { coach.stopTraining() }
                 } else {
-                    Button("אמן עכשיו") { coach.train(seconds: minutes * 60) }
+                    if coach.model != nil {
+                        Toggle("להתחיל מאפס (במקום להמשיך מהמודל הנוכחי)", isOn: $fromScratch)
+                    }
+                    Button("אמן עכשיו") { coach.train(seconds: minutes * 60, fromScratch: fromScratch) }
                         .disabled(coach.trainEntries.count < Coach.minToTrain)
                     if coach.trainEntries.count < Coach.minToTrain {
                         Text("צריך לפחות \(Coach.minToTrain) הקלטות אימון (עוד \(Coach.minToTrain - coach.trainEntries.count)).")
@@ -38,12 +46,24 @@ struct TrainView: View {
                         Text("יש \(coach.newSinceTraining) הקלטות חדשות: כדאי לאמן שוב.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    if !coach.status.isEmpty { Text(coach.status).font(.footnote).foregroundStyle(.red) }
+                    if !coach.status.isEmpty { Text(coach.status).font(.footnote).foregroundStyle(.secondary) }
                 }
             } header: {
                 Text("אימון")
             } footer: {
-                Text("המסך נשאר דולק בזמן האימון. כדאי לחבר למטען.")
+                if #available(iOS 26.0, *) {
+                    Text("אפשר לצאת מהאפליקציה באמצע: האימון ימשיך ברקע, לאט יותר, ותראה את ההתקדמות במסך הנעילה. כדאי לחבר למטען.")
+                } else {
+                    Text("המסך נשאר דולק בזמן האימון. כדאי לחבר למטען.")
+                }
+            }
+
+            Section {
+                ProgressChart()
+            } header: {
+                Text("השתפרות")
+            } footer: {
+                Text("כל גרסה נבדקת על משפטי המבחן, שהמודל אף פעם לא מתאמן עליהם.")
             }
 
             Section {
@@ -53,8 +73,10 @@ struct TrainView: View {
                 ForEach(coach.metrics.reversed()) { m in
                     VStack(alignment: .leading, spacing: 4) {
                         Text("גרסה \(m.version) · \(m.date.formatted(date: .abbreviated, time: .shortened))").font(.headline)
-                        Text("\(m.trainCount) הקלטות (\(m.trainMinutes, specifier: "%.1f") דק׳) · \(m.info.epochs) סבבים · \(Int(m.info.seconds)) שנ׳")
-                            .font(.footnote).foregroundStyle(.secondary)
+                        Text(details(m)).font(.footnote).foregroundStyle(.secondary)
+                        if m.info.keptPrevious == true {
+                            Text("החדש לא יצא טוב יותר, אז נשאר המודל הקודם.").font(.footnote).foregroundStyle(.orange)
+                        }
                         if let t = m.test {
                             Text("מבחן (\(t.n)): משפט נכון \(pct(t.sentenceAccuracy)) · שגיאות מילים \(pct(t.wer)) · אותיות \(pct(t.cer))")
                                 .font(.callout)
@@ -71,7 +93,6 @@ struct TrainView: View {
 
             Section("עוד") {
                 NavigationLink("כל המשפטים") { SentencesView() }
-                NavigationLink("בדיקה עצמית (הקלטות מוכנות)") { SelfTestView() }
                 Button("מחק את כל ההקלטות והמודל", role: .destructive) { confirmErase = true }
                     .disabled(coach.training)
             }
@@ -80,6 +101,12 @@ struct TrainView: View {
         .confirmationDialog("למחוק הכול? אי אפשר לשחזר.", isPresented: $confirmErase, titleVisibility: .visible) {
             Button("מחק הכול", role: .destructive) { coach.eraseAll() }
         }
+    }
+
+    private func details(_ m: Coach.Metrics) -> String {
+        let minutes = String(format: "%.1f", m.trainMinutes)
+        let how = m.info.continued == true ? "המשך מהקודם" : "מאפס"
+        return "\(m.trainCount) הקלטות (\(minutes) דק׳) · \(m.info.epochs) סבבים · \(Int(m.info.seconds)) שנ׳ · \(how)"
     }
 
     private func pct(_ x: Double?) -> String {

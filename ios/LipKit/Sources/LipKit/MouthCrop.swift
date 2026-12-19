@@ -135,12 +135,34 @@ public enum MouthCrop {
             var sm = (0..<4).map { k in window.reduce(SIMD2<Float>(0, 0)) { $0 + $1[k] } / Float(window.count) }
             let shift = pts[i].reduce(SIMD2<Float>(0, 0), +) / 4 - sm.reduce(SIMD2<Float>(0, 0), +) / 4
             sm = sm.map { $0 + shift }
-            guard let tf = Similarity.fit(from: sm, to: reference) else { throw Failure.cannotAlign }
-            let mouth = tf.apply(sm[3])
-            let cx = Int(mouth.x.rounded(.toNearestOrEven)), cy = Int(mouth.y.rounded(.toNearestOrEven))
-            let x0 = min(max(cx - size / 2, 0), 256 - size), y0 = min(max(cy - size / 2, 0), 256 - size)
-            out.append(sample(frame, tf.inverse, x0: x0, y0: y0))
+            out.append(try crop(frame, points: sm))
         }
+        return out
+    }
+
+    /// The 96x96 crop of one frame from its (already smoothed) points.
+    public static func crop(_ frame: GrayImage, points sm: FacePoints) throws -> [UInt8] {
+        guard let tf = Similarity.fit(from: sm, to: reference) else { throw Failure.cannotAlign }
+        let mouth = tf.apply(sm[3])
+        let cx = Int(mouth.x.rounded(.toNearestOrEven)), cy = Int(mouth.y.rounded(.toNearestOrEven))
+        let x0 = min(max(cx - size / 2, 0), 256 - size), y0 = min(max(cy - size / 2, 0), 256 - size)
+        return sample(frame, tf.inverse, x0: x0, y0: y0)
+    }
+
+    /// The live version of `crops` for one frame: the points are averaged over
+    /// the frames before it (the recording also uses the ones after), then
+    /// moved back onto this frame's centre. Returns the 88x88 centre the
+    /// encoder sees, row by row.
+    public static func liveView(_ frame: GrayImage, recent: [FacePoints]) -> [UInt8]? {
+        guard let now = recent.last else { return nil }
+        var sm = (0..<4).map { k in recent.reduce(SIMD2<Float>(0, 0)) { $0 + $1[k] } / Float(recent.count) }
+        let shift = now.reduce(SIMD2<Float>(0, 0), +) / 4 - sm.reduce(SIMD2<Float>(0, 0), +) / 4
+        sm = sm.map { $0 + shift }
+        guard let c = try? crop(frame, points: sm) else { return nil }
+        let off = (size - inner) / 2
+        var out = [UInt8]()
+        out.reserveCapacity(inner * inner)
+        for y in off..<(off + inner) { out += c[(y * size + off)..<(y * size + off + inner)] }
         return out
     }
 

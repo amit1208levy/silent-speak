@@ -119,10 +119,41 @@ func json<T: Decodable>(_ s: String?, _: T.Type) throws -> T {
         #expect(info.epochs >= 2)
         #expect(r.cer < 0.2, "toy CER \(r.cer)")
         #expect((r.sentenceAccuracy ?? 0) > 0.8)
+
+        // Continuing from it, on the CPU (as the app does in the background):
+        // never worse on dev than the model it started from.
+        let dev = words.map(sample)
+        let before = model.evaluate(dev)!.cer
+        let calls = Counter()
+        let (next, more) = Trainer.fit(train: train, dev: dev, vocab: vocab, maxSeconds: 30, maxEpochs: 10,
+                                       hiddenSize: 16, from: model,
+                                       device: { calls.add(); return .cpu })
+        #expect(more.continued == true)
+        #expect(calls.value > 0)
+        #expect(next.evaluate(dev)!.cer <= before + 1e-9)
     }
 }
 
+private final class Counter: @unchecked Sendable {
+    private(set) var value = 0
+    func add() { value += 1 }
+}
+
 @Suite struct MouthCropTests {
+    /// The live view is the recording's crop (its 88x88 centre) when the
+    /// points do not move.
+    @Test func liveViewIsTheRecordingsCrop() throws {
+        var rng = SeededRandom(seed: 3)
+        let img = GrayImage(width: 160, height: 120, pixels: (0..<(160 * 120)).map { _ in UInt8.random(in: 0...255, using: &rng) })
+        let p: FacePoints = [SIMD2(60, 40), SIMD2(100, 41), SIMD2(80, 70), SIMD2(81, 90)]
+        let full = try MouthCrop.crops(frames: [img, img, img], points: [p, p, p])[1]
+        let live = try #require(MouthCrop.liveView(img, recent: [p, p]))
+        let off = (MouthCrop.size - MouthCrop.inner) / 2
+        let centre = (off..<(off + MouthCrop.inner)).flatMap { y in full[(y * MouthCrop.size + off)..<(y * MouthCrop.size + off + MouthCrop.inner)] }
+        #expect(live == centre)
+        #expect(MouthCrop.liveView(img, recent: []) == nil)
+    }
+
     @Test func similarityFitAndInverse() {
         let t = Similarity(a: 0.8, b: 0.3, tx: 12, ty: -5)
         let src: [SIMD2<Float>] = [SIMD2(10, 20), SIMD2(60, 22), SIMD2(35, 60), SIMD2(36, 80)]

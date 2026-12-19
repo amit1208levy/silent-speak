@@ -4,10 +4,23 @@ The iPhone app runs everything on the phone: the camera, the visual encoder
 (Core ML) and the personal model, which is also trained on the phone (MLX).
 Nothing is sent anywhere.
 
-Status: **build 2.** Record Hebrew sentences with the front camera, train
-the personal model on the phone, and test it on sentences it never trained
-on. The build 1 feasibility test (training on bundled GRID recordings) is
-still under Training, More.
+Status: **build 3.** Record Hebrew sentences with the front camera (hold to
+record; the clips are processed in the background), train the personal model
+on the phone, and test it on sentences it never trained on.
+
+Training continues from the current model by default (a gentler, shorter
+schedule), and the new model replaces the old one only if it does better on
+the held-back recordings; "start from scratch" trains a new one. On iOS 26 a
+training keeps going after the person leaves the app (a continued processing
+task, `App/SilentSpeak/BackgroundTraining.swift`, with its progress on the
+Lock Screen); an iPhone may not use the GPU in the background, so the rest of
+it runs on the CPU, more slowly. The build 1 feasibility test on bundled GRID
+recordings has been removed.
+
+The Training tab charts each version's score on the test sentences. Each
+version's model is kept (the last 20, about 9 MB each) and all of them are
+scored again on the same, current test recordings whenever those change, so
+the versions are compared fairly.
 
 How a recording flows: the camera (30 frames a second, upright, not
 mirrored) gives grey frames and Vision's face regions, reduced to four points

@@ -79,28 +79,65 @@ public struct TrainInfo: Sendable, Codable {
     public var bestEpoch: Int
     public var seconds: Double
     public var steps: Int
+    /// Trained on from the previous model (nil in scores saved before this existed).
+    public var continued: Bool?
+    /// No epoch beat the previous model on dev, so it was kept as it was.
+    public var keptPrevious: Bool?
+}
+
+/// How a continued training differs from one from scratch.
+public struct ContinueSettings: Sendable {
+    public var maxLR: Float = 1e-3
+    public var steps = 600
+    public init(maxLR: Float = 1e-3, steps: Int = 600) {
+        self.maxLR = maxLR
+        self.steps = steps
+    }
 }
 
 public enum Trainer {
     /// Train a new model; returns the best one on dev (or on training loss
     /// when there is no dev set). progress(epoch, epochs, score) after each
     /// epoch; onStep(steps done) after each optimiser step; return false from
-    /// shouldContinue to stop early (checked after every step).
+    /// shouldContinue to stop early (checked after every step). device, when
+    /// given, is asked before every step which device to run it on (nil: the
+    /// default one); the app moves to the CPU when it goes to the background,
+    /// where iOS does not let an iPhone use the GPU.
+    ///
+    /// With `from`, training continues from that model (when its vocabulary
+    /// and sizes match; otherwise it starts from scratch), with a gentler,
+    /// shorter schedule; and the result is the previous model itself unless
+    /// an epoch scores better on dev, so continuing never makes it worse there.
     public static func fit(train: [Sample], dev: [Sample], vocab: [String], maxSeconds: Double = 300,
                            maxEpochs: Int = 200, seed: UInt64 = 0, hiddenSize: Int = 256,
+                           from previous: PersonalModel? = nil, continuing: ContinueSettings = ContinueSettings(),
                            progress: ((Int, Int, Double) -> Void)? = nil,
                            onStep: ((Int) -> Void)? = nil,
-                           shouldContinue: (() -> Bool)? = nil) -> (PersonalModel, TrainInfo) {
+                           shouldContinue: (() -> Bool)? = nil,
+                           device: (() -> Device?)? = nil) -> (PersonalModel, TrainInfo) {
         precondition(!train.isEmpty, "nothing to train on")
+        func onDevice<R>(_ body: () -> R) -> R {
+            if let d = device?() { return Device.withDefaultDevice(d, body) }
+            return body()
+        }
         MLXRandom.seed(seed)
         var rng = SeededRandom(seed: seed)
         let width = train[0].features.width
         let head = Head(outputs: vocab.count + 1, inputSize: width, hiddenSize: hiddenSize)
         let model = PersonalModel(vocab: vocab, head: head)
+        let base = previous.flatMap { p -> PersonalModel? in
+            p.vocab == vocab && p.head.inputSize == width && p.head.hiddenSize == hiddenSize ? p : nil
+        }
+        if let base {
+            head.update(parameters: ModuleParameters.unflattened(base.head.parameters().flattened().map { ($0.0, $0.1 * 1) }))
+            eval(head)
+        }
         let batchSize = train.count >= 64 ? 16 : 8
         let stepsPerEpoch = (train.count + batchSize - 1) / batchSize
-        // About 1500 optimiser steps whatever the data size; the time budget may cut it.
-        let planned = min(maxEpochs, max(20, Int((1500.0 / Double(stepsPerEpoch)).rounded(.up))))
+        // About 1500 optimiser steps whatever the data size (fewer when
+        // continuing); the time budget may cut it.
+        let wanted = base == nil ? 1500.0 : Double(continuing.steps)
+        let planned = min(maxEpochs, max(base == nil ? 20 : 4, Int((wanted / Double(stepsPerEpoch)).rounded(.up))))
         let opt = AdamW(learningRate: 2e-4, weightDecay: 1e-2, biasCorrection: true)
         let targets = train.map { model.encode($0.text) }
 
@@ -114,6 +151,14 @@ public enum Trainer {
         var warm: Date?   // after the first step, which also pays for warm-up
         var bestParams = [(String, MLXArray)]()
         var schedule: OneCycle?
+        // Continuing: the previous model is the one to beat on dev.
+        if base != nil, !dev.isEmpty {
+            head.train(false)
+            best = onDevice { model.evaluate(dev)?.cer } ?? .infinity
+            bestEpoch = -1
+            bestParams = head.parameters().flattened().map { ($0.0, $0.1 * 1) }
+            eval(bestParams.map(\.1))
+        }
 
         func runEpoch(_ epoch: Int, _ epochs: Int) {
             head.train(true)
@@ -129,32 +174,38 @@ public enum Trainer {
                 for (b, f) in feats.enumerated() {
                     x.replaceSubrange(b * frames * width..<(b * frames * width + f.values.count), with: f.values)
                 }
-                let tg = CTCTargets(targets: ids.map { targets[$0] }, inputLengths: lengths, frames: frames)
-                let args = [MLXArray(x, [ids.count, frames, width]),
-                            Head.reverseIndex(lengths: lengths, frames: frames, width: 2 * hiddenSize),
-                            tg.ext, tg.skip, tg.ends, tg.active, tg.lengths]
                 if let s = schedule {
                     let (lr, b1) = s.at(steps - stepsPerEpoch)
                     opt.learningRate = lr
                     opt.betas = (b1, 0.999)
                 }
-                let (loss, grads) = lossAndGrad(head, args)
-                let (clipped, _) = clipGradNorm(gradients: grads, maxNorm: 5)
-                opt.update(model: head, gradients: clipped)
-                eval(head, opt, loss[0])
-                total += Double(loss[0].item(Float.self)) * Double(ids.count)
+                let loss: Float = onDevice {
+                    let tg = CTCTargets(targets: ids.map { targets[$0] }, inputLengths: lengths, frames: frames)
+                    let args = [MLXArray(x, [ids.count, frames, width]),
+                                Head.reverseIndex(lengths: lengths, frames: frames, width: 2 * hiddenSize),
+                                tg.ext, tg.skip, tg.ends, tg.active, tg.lengths]
+                    let (loss, grads) = lossAndGrad(head, args)
+                    let (clipped, _) = clipGradNorm(gradients: grads, maxNorm: 5)
+                    opt.update(model: head, gradients: clipped)
+                    eval(head, opt, loss[0])
+                    return loss[0].item(Float.self)
+                }
+                total += Double(loss) * Double(ids.count)
                 steps += 1
                 if warm == nil { warm = Date() }
                 onStep?(steps)
                 if let shouldContinue, !shouldContinue() { break }
             }
             head.train(false)
-            let score = dev.isEmpty ? total / Double(train.count) : (model.evaluate(dev)?.cer ?? .infinity)
+            let score = dev.isEmpty ? total / Double(train.count) : (onDevice { model.evaluate(dev)?.cer } ?? .infinity)
             if score < best {
                 best = score
                 bestEpoch = epoch
-                bestParams = head.parameters().flattened().map { ($0.0, $0.1 * 1) }
-                eval(bestParams.map(\.1))
+                bestParams = onDevice {
+                    let p = head.parameters().flattened().map { ($0.0, $0.1 * 1) }
+                    eval(p.map(\.1))
+                    return p
+                }
             }
             progress?(epoch + 1, epochs, score)
         }
@@ -170,7 +221,7 @@ public enum Trainer {
         perEpoch = max(perEpoch, 1e-3)
         let left = maxSeconds - now.timeIntervalSince(started)
         let epochs = max(2, min(planned, 1 + Int(left / perEpoch)))
-        schedule = OneCycle(maxLR: 2e-3, total: (epochs - 1) * stepsPerEpoch)
+        schedule = OneCycle(maxLR: base == nil ? 2e-3 : continuing.maxLR, total: (epochs - 1) * stepsPerEpoch)
         for epoch in 1..<epochs {
             if let shouldContinue, !shouldContinue() { break }
             runEpoch(epoch, epochs)
@@ -179,7 +230,8 @@ public enum Trainer {
         head.train(false)
         eval(head)
         return (model, TrainInfo(epochs: epochs, plannedEpochs: planned, bestEpoch: bestEpoch + 1,
-                                 seconds: Date().timeIntervalSince(started), steps: steps))
+                                 seconds: Date().timeIntervalSince(started), steps: steps,
+                                 continued: base != nil, keptPrevious: base != nil && bestEpoch < 0))
     }
 }
 
