@@ -238,8 +238,8 @@ private final class Counter: @unchecked Sendable {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().appendingPathComponent("../../../../sentences/he.txt")
         let bank = SentenceBank(text: try String(contentsOf: url, encoding: .utf8))
-        #expect(bank.all.count == 225)
-        #expect(bank.test.count == 30)
+        #expect(bank.all.count == 519)
+        #expect(bank.test.count == 80)
         #expect(Array(bank.test.prefix(3)) == ["מתי אנחנו יוצאים", "כואב לי הראש", "אני מתגעגע אליך"])
         #expect(bank.train.count + bank.test.count == bank.all.count)
     }
