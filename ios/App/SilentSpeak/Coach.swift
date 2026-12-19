@@ -18,7 +18,7 @@ final class Coach: ObservableObject {
     }
 
     struct Metrics: Codable, Identifiable {
-        var id: Int { version }
+        var id: String { "\(version)-\(date.timeIntervalSince1970)" }
         let version: Int
         let date: Date
         let trainCount: Int
@@ -55,7 +55,13 @@ final class Coach: ObservableObject {
     /// install also prepares it for this phone's chip, which can take a minute.
     @Published private(set) var encoderReady = false
     @Published private(set) var encoderFailed = false
-    private let stopFlag = SelfTest.StopFlag()
+    private let stopFlag = Flag()
+    /// Set while the app is not in front: training then runs on the CPU.
+    private let away = Flag()
+    /// Keeps training going when the app goes to the background (iOS 26).
+    private var background: AnyObject?
+    /// False when iOS would not let the current training go on in the background.
+    @Published private(set) var canFinishInBackground = true
 
     init() {
         let text = Bundle.main.url(forResource: "he", withExtension: "txt")
@@ -203,7 +209,24 @@ final class Coach: ObservableObject {
 
     func stopTraining() { stopFlag.set(true) }
 
-    func train(seconds: Double) {
+    /// The app left the front (or came back). Training keeps going on the CPU
+    /// if iOS gave it time to finish in the background; otherwise it stops
+    /// and keeps the best model so far, as before.
+    func moved(active: Bool, background: Bool) {
+        away.set(!active)
+        guard training, background else { return }
+        if #available(iOS 26.0, *), let bg = self.background as? BackgroundTraining, bg.running {
+            Diagnostics.stage("ממשיך ברקע על המעבד")
+        } else {
+            Diagnostics.stage("האפליקציה עברה לרקע")
+            stopTraining()
+        }
+    }
+
+    /// Trains on all training recordings. By default it continues from the
+    /// current model (faster, and the result is kept only if it does better
+    /// on the held-back recordings); fromScratch starts a new one.
+    func train(seconds: Double, fromScratch: Bool = false) {
         guard !training, let vault, trainEntries.count >= Self.minToTrain else { return }
         training = true
         stopFlag.set(false)
@@ -215,9 +238,16 @@ final class Coach: ObservableObject {
         let vocab = PersonalModel.buildVocab(bank.all + entries.map(\.text))
         let cands = candidates
         let version = (metrics.last?.version ?? 0) + 1
-        let flag = stopFlag
+        let previous = fromScratch ? nil : model
+        let flag = stopFlag, away = away
         let minFit = Self.minToTrain / 2
         Diagnostics.begin("אימון (\(train.count) הקלטות)")
+        if #available(iOS 26.0, *) {
+            let bg = BackgroundTraining(title: "אימון המודל", stop: { [weak self] in self?.stopTraining() })
+            background = bg
+            canFinishInBackground = bg.start()
+        }
+        let bg = background
         Task.detached(priority: .userInitiated) { [weak self] in
             let mlxError = Diagnostics.Message()
             let result: (PersonalModel, Metrics)? = Diagnostics.guarded(mlxError, stop: { flag.set(true) }) {
@@ -228,36 +258,51 @@ final class Coach: ObservableObject {
                 guard fit.count >= minFit else { return nil }
                 Diagnostics.stage("מתחיל אימון: \(fit.count) לאימון, \(dev.count) לבחירה")
                 let (model, info) = Trainer.fit(train: fit, dev: dev, vocab: vocab, maxSeconds: seconds,
+                    from: previous,
                     progress: { epoch, epochs, score in
                         Diagnostics.stage("סבב \(epoch) מתוך \(epochs)")
                         Task { @MainActor in
                             self?.progress = Double(epoch) / Double(epochs)
                             self?.status = "סבב \(epoch) מתוך \(epochs)"
+                            if #available(iOS 26.0, *) {
+                                (bg as? BackgroundTraining)?.report(epoch, of: epochs)
+                            }
                         }
                     },
                     onStep: { k in if k <= 3 || k % 20 == 0 { Diagnostics.stage("אימון, צעד \(k)") } },
-                    shouldContinue: { !flag.isSet })
+                    shouldContinue: { !flag.isSet },
+                    device: { away.isSet ? .cpu : nil })
                 if mlxError.value != nil { return nil }
                 Diagnostics.stage("בודק")
-                model.version = version
-                let m = Metrics(version: version, date: Date(), trainCount: train.count,
-                                trainMinutes: Double(train.map(\.frames).reduce(0, +)) / 25 / 60,
-                                test: model.evaluate(load(test), candidates: cands),
-                                dev: model.evaluate(dev, candidates: cands), info: info)
-                guard let data = try? model.toData(), (try? vault.write(data, as: "model.safetensors")) != nil
+                // Kept the previous model: it keeps its version number.
+                model.version = info.keptPrevious == true ? (previous?.version ?? version) : version
+                // In the background, the checks run on the CPU too.
+                func here<R>(_ body: () -> R) -> R { away.isSet ? Device.withDefaultDevice(.cpu, body) : body() }
+                let m = here {
+                    Metrics(version: model.version, date: Date(), trainCount: train.count,
+                            trainMinutes: Double(train.map(\.frames).reduce(0, +)) / 25 / 60,
+                            test: model.evaluate(load(test), candidates: cands),
+                            dev: model.evaluate(dev, candidates: cands), info: info)
+                }
+                guard let data = here({ try? model.toData() }), (try? vault.write(data, as: "model.safetensors")) != nil
                 else { return nil }
                 return (model, m)
             }
             Diagnostics.end()
             await MainActor.run {
+                if #available(iOS 26.0, *) {
+                    (bg as? BackgroundTraining)?.finish(success: result != nil)
+                }
                 guard let self else { return }
                 UIApplication.shared.isIdleTimerDisabled = false
                 self.training = false
+                self.background = nil
                 if let result {
                     self.model = result.0
                     self.metrics.append(result.1)
                     try? self.saveMetrics()
-                    self.status = ""
+                    self.status = result.1.info.keptPrevious == true
+                        ? "המודל הקודם נשאר: המודל החדש לא יצא טוב יותר בבדיקה." : ""
                 } else {
                     self.status = "האימון נכשל." + (mlxError.value.map { " \(String($0.prefix(200)))" } ?? "")
                 }
@@ -295,4 +340,13 @@ final class Coach: ObservableObject {
 
     private func saveIndex() throws { try vault?.write(try JSONEncoder().encode(entries), as: "index.json") }
     private func saveMetrics() throws { try vault?.write(try JSONEncoder().encode(metrics), as: "metrics.json") }
+}
+
+/// A yes/no the main thread sets and a running training reads (stop; the app
+/// is in the background).
+final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+    func set(_ v: Bool) { lock.lock(); value = v; lock.unlock() }
 }

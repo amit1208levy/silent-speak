@@ -25,14 +25,12 @@ struct SilentSpeakApp: App {
             .environment(\.layoutDirection, .rightToLeft)
             .environment(\.locale, Locale(identifier: "he"))
             .onChange(of: phase) { _, p in
-                // The camera is off whenever the app is not in front, and
-                // training stops: iOS ends apps that use the GPU in the background.
+                // The camera is off whenever the app is not in front.
                 // (Not on "inactive": a banner or Control Center would restart it.)
                 if p == .active { camera.start() } else if p == .background, !camera.recording { camera.stop() }
-                if p == .background, coach.training {
-                    Diagnostics.stage("האפליקציה עברה לרקע")
-                    coach.stopTraining()
-                }
+                // Training leaves the GPU as soon as the app is not active:
+                // iOS ends an iPhone app that uses the GPU in the background.
+                coach.moved(active: p == .active, background: p == .background)
             }
             .task { try? await coach.loadEncoder() }
             .alert("האפליקציה נסגרה באמצע בפעם הקודמת", isPresented: Binding(

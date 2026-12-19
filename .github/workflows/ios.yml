@@ -105,7 +105,9 @@ jobs:
           key: ${{ needs.encoder.outputs.key }}
           fail-on-cache-miss: true
       - name: Put the encoder in the app
-        run: cp -R build/encoder/LipEncoder.mlpackage ios/App/SilentSpeak/Resources/
+        run: |
+          mkdir -p ios/App/SilentSpeak/Resources
+          cp -R build/encoder/LipEncoder.mlpackage ios/App/SilentSpeak/Resources/
       - name: Generate the Xcode project
         working-directory: ios/App
         env:

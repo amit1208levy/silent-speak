@@ -28,6 +28,13 @@ targets:
         buildPhase: resources
     dependencies:
       - package: LipKit
+    # Merged with the generated Info.plist: lets a training keep going in the
+    # background (BackgroundTraining.swift), one identifier per training.
+    info:
+      path: Info.plist
+      properties:
+        BGTaskSchedulerPermittedIdentifiers:
+          - $(PRODUCT_BUNDLE_IDENTIFIER).train.*
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${BUNDLE_ID}

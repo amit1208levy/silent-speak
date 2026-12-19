@@ -119,7 +119,24 @@ func json<T: Decodable>(_ s: String?, _: T.Type) throws -> T {
         #expect(info.epochs >= 2)
         #expect(r.cer < 0.2, "toy CER \(r.cer)")
         #expect((r.sentenceAccuracy ?? 0) > 0.8)
+
+        // Continuing from it, on the CPU (as the app does in the background):
+        // never worse on dev than the model it started from.
+        let dev = words.map(sample)
+        let before = model.evaluate(dev)!.cer
+        let calls = Counter()
+        let (next, more) = Trainer.fit(train: train, dev: dev, vocab: vocab, maxSeconds: 30, maxEpochs: 10,
+                                       hiddenSize: 16, from: model,
+                                       device: { calls.add(); return .cpu })
+        #expect(more.continued == true)
+        #expect(calls.value > 0)
+        #expect(next.evaluate(dev)!.cer <= before + 1e-9)
     }
+}
+
+private final class Counter: @unchecked Sendable {
+    private(set) var value = 0
+    func add() { value += 1 }
 }
 
 @Suite struct MouthCropTests {
