@@ -73,9 +73,7 @@ struct TrainView: View {
                 ForEach(coach.metrics.reversed()) { m in
                     VStack(alignment: .leading, spacing: 4) {
                         Text("גרסה \(m.version) · \(m.date.formatted(date: .abbreviated, time: .shortened))").font(.headline)
-                        Text("\(m.trainCount) הקלטות (\(m.trainMinutes, specifier: "%.1f") דק׳) · \(m.info.epochs) סבבים · \(Int(m.info.seconds)) שנ׳"
-                             + (m.info.continued == true ? " · המשך מהקודם" : " · מאפס"))
-                            .font(.footnote).foregroundStyle(.secondary)
+                        Text(details(m)).font(.footnote).foregroundStyle(.secondary)
                         if m.info.keptPrevious == true {
                             Text("החדש לא יצא טוב יותר, אז נשאר המודל הקודם.").font(.footnote).foregroundStyle(.orange)
                         }
@@ -103,6 +101,12 @@ struct TrainView: View {
         .confirmationDialog("למחוק הכול? אי אפשר לשחזר.", isPresented: $confirmErase, titleVisibility: .visible) {
             Button("מחק הכול", role: .destructive) { coach.eraseAll() }
         }
+    }
+
+    private func details(_ m: Coach.Metrics) -> String {
+        let minutes = String(format: "%.1f", m.trainMinutes)
+        let how = m.info.continued == true ? "המשך מהקודם" : "מאפס"
+        return "\(m.trainCount) הקלטות (\(minutes) דק׳) · \(m.info.epochs) סבבים · \(Int(m.info.seconds)) שנ׳ · \(how)"
     }
 
     private func pct(_ x: Double?) -> String {
