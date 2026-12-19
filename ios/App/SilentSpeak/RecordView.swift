@@ -1,5 +1,6 @@
 import LipKit
 import SwiftUI
+import UIKit
 
 /// The one camera screen. Three modes:
 /// - Recording: a training sentence to say; saved for training.
@@ -8,6 +9,8 @@ import SwiftUI
 /// - Free: say any sentence; the screen shows what the model read. Nothing
 ///   is kept.
 /// One screen (not one per tab) so that there is only ever one camera picture.
+/// Hold the button while saying the sentence; on release the next sentence
+/// appears at once and the clip is processed in the background.
 struct RecordView: View {
     enum Mode: String, CaseIterable, Identifiable {
         case train = "הקלטה", test = "מבחן", free = "חופשי"
@@ -18,10 +21,12 @@ struct RecordView: View {
     @EnvironmentObject var camera: Camera
     @State private var mode = Mode.train
     @State private var sentence = ""
-    @State private var busy = false
+    @State private var pressing = false
+    @State private var startedAt = Date()
     @State private var message = ""
     @State private var reading: Coach.Reading?
     @State private var last: Coach.Entry?
+    @State private var readingFor: String?
 
     var body: some View {
         ScrollView {
@@ -30,7 +35,7 @@ struct RecordView: View {
                     ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .disabled(camera.recording || busy)
+                .disabled(camera.recording)
 
                 ZStack(alignment: .topLeading) {
                     CameraPreview(session: camera.session)
@@ -55,19 +60,11 @@ struct RecordView: View {
 
                 prompt
 
-                Button(action: toggle) {
-                    Text(camera.recording ? "סיום" : busy ? "מעבד…" : mode == .free ? "דבר" : "הקלטה")
-                        .font(.title2.bold())
-                        .frame(maxWidth: .infinity, minHeight: 56)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(camera.recording ? .red : .accentColor)
-                .disabled(busy || !coach.canRecord || !coach.encoderReady || camera.state != .running
-                          || (mode == .free && coach.model == nil))
+                recordButton
 
                 status
 
-                if let reading { ReadingView(reading: reading, big: mode != .train) }
+                if let reading { ReadingView(reading: reading, said: readingFor, big: mode != .train) }
             }
             .padding()
         }
@@ -75,7 +72,7 @@ struct RecordView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if sentence.isEmpty { sentence = coach.prompt(test: mode == .test) }
-            camera.autoStop = { if camera.recording { toggle() } }
+            camera.autoStop = { if camera.recording { stop() } }
             camera.start()
         }
         .onChange(of: mode) { _, m in
@@ -98,16 +95,16 @@ struct RecordView: View {
                 .frame(minHeight: 70)
             HStack {
                 Button("משפט אחר") { sentence = coach.prompt(test: mode == .test, skip: sentence) }
-                    .disabled(camera.recording || busy)
+                    .disabled(camera.recording)
                 Spacer()
                 if let last {
                     Button("מחק את האחרונה", role: .destructive) {
                         coach.delete(last)
                         self.last = nil
                         reading = nil
-                        message = "נמחקה."
+                        message = "נמחקה: \(last.text)"
                     }
-                    .disabled(camera.recording || busy)
+                    .disabled(camera.recording)
                 }
             }
             .font(.callout)
@@ -149,54 +146,97 @@ struct RecordView: View {
         if coach.training {
             Text("המודל מתאמן עכשיו; הקריאה תחזור בסוף האימון.").font(.footnote).foregroundStyle(.secondary)
         }
+        if coach.pending > 0 {
+            HStack(spacing: 6) {
+                ProgressView()
+                Text("מעבד ברקע: \(coach.pending)").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
         if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary) }
     }
 
-    private func toggle() {
-        if !camera.recording {
-            reading = nil
-            message = ""
-            camera.startRecording()
+    private var canRecord: Bool {
+        coach.canRecord && camera.state == .running && !(mode == .free && coach.model == nil)
+    }
+
+    /// Press and hold while speaking; release when done.
+    private var recordButton: some View {
+        Text(camera.recording ? "שחרר בסוף המשפט" : "החזק ודבר")
+            .font(.title2.bold())
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .background(camera.recording ? Color.red : Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
+            .opacity(canRecord ? 1 : 0.4)
+            // Before the scroll view's own gesture, so a hold is never taken for a scroll.
+            .highPriorityGesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !pressing else { return }
+                    pressing = true
+                    if canRecord, !camera.recording { start() }
+                }
+                .onEnded { _ in
+                    pressing = false
+                    if camera.recording { stop() }
+                })
+            .accessibilityLabel("החזק ודבר")
+    }
+
+    private func start() {
+        reading = nil
+        message = ""
+        startedAt = Date()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        camera.startRecording()
+    }
+
+    private func stop() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        // A tap, not a hold: nothing was said.
+        if Date().timeIntervalSince(startedAt) < 0.5 {
+            camera.stopRecording { _ in }
+            message = "החזק את הכפתור כל זמן שאתה מדבר."
             return
         }
-        busy = true
         let m = mode
-        let text = sentence
-        let started = Date()
+        let text: String? = m == .free ? nil : sentence
         camera.stopRecording { clip in
-            Task {
-                defer { busy = false }
-                do {
-                    let f = try await coach.features(clip)
-                    let took = String(format: "%.1f", Date().timeIntervalSince(started))
-                    if m == .free {
-                        reading = coach.read(f)
-                        message = reading == nil ? "אין עדיין מודל לקריאה." : "עיבוד \(took) שנ׳"
-                        return
-                    }
-                    reading = try coach.add(text: text, features: f)
-                    last = coach.entries.last
+            coach.enqueue(clip, text: text) { outcome in
+                guard m == mode else { return }
+                switch outcome {
+                case let .saved(entry, r):
+                    last = entry
                     let n = coach.entries.filter { $0.isTest == (m == .test) }.count
-                    message = "נשמרה (\(n) \(m == .test ? "הקלטות מבחן" : "הקלטות אימון")) · עיבוד \(took) שנ׳"
-                    sentence = coach.prompt(test: m == .test, skip: text)
-                } catch Coach.Failure.noFace {
-                    message = "לא נמצאו פנים בהקלטה. נסה שוב מול המצלמה."
-                } catch Coach.Failure.tooShort, Encoder.Failure.tooShort {
-                    message = "קצר מדי. נסה שוב."
-                } catch {
-                    message = "ההקלטה לא נשמרה. נסה שוב."
+                    message = "נשמרה (\(n) \(m == .test ? "הקלטות מבחן" : "הקלטות אימון"))."
+                    if m == .test { reading = r; readingFor = entry.text }
+                case let .read(r):
+                    reading = r
+                    readingFor = nil
+                    if r == nil { message = "אין עדיין מודל לקריאה." }
+                case let .failed(t, error):
+                    let what = t.map { "\"\($0)\": " } ?? ""
+                    if (error as? Coach.Failure) == .noFace {
+                        message = what + "לא נמצאו פנים בהקלטה. נסה שוב מול המצלמה."
+                    } else if (error as? Coach.Failure) == .tooShort || (error as? Encoder.Failure) == .tooShort {
+                        message = what + "קצר מדי."
+                    } else {
+                        message = what + "ההקלטה לא נשמרה."
+                    }
                 }
             }
         }
+        // The next sentence at once; this one is processed in the background.
+        if m != .free { sentence = coach.prompt(test: m == .test, skip: sentence) }
     }
 }
 
 struct ReadingView: View {
     let reading: Coach.Reading
+    var said: String?
     var big = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let said { Text("אמרת: \(said)").font(.footnote).foregroundStyle(.secondary) }
             if let right = reading.right {
                 Label(right ? "המודל זיהה נכון" : "המודל טעה", systemImage: right ? "checkmark.seal.fill" : "xmark.seal.fill")
                     .foregroundStyle(right ? .green : .red).font(.headline)
