@@ -5,8 +5,10 @@ import Security
 /// The user's recordings and model, on this phone only. Every file is
 /// encrypted (AES-GCM) with a key kept in the Keychain, readable only while
 /// the phone is unlocked and never copied to another device or a backup;
-/// the files also get the system's complete file protection and are left
-/// out of backups.
+/// the files also get the system's file protection and are left out of
+/// backups. A file can be written while the phone is locked (a training that
+/// finishes in the background saves its model then) but only read once it is
+/// unlocked again.
 final class Vault {
     enum Failure: Error { case keychain, badName }
 
@@ -40,7 +42,7 @@ final class Vault {
 
     func write(_ data: Data, as name: String) throws {
         let sealed = try AES.GCM.seal(data, using: key).combined!
-        try sealed.write(to: try url(name), options: [.atomic, .completeFileProtection])
+        try sealed.write(to: try url(name), options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
     func read(_ name: String) throws -> Data? {

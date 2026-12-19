@@ -284,8 +284,11 @@ final class Coach: ObservableObject {
             let result: (PersonalModel, Metrics)? = Diagnostics.guarded(mlxError, stop: { flag.set(true) }) {
                 func load(_ es: [Entry]) -> [Sample] { es.compactMap { Coach.sample(vault, $0) } }
                 Diagnostics.stage("טוען הקלטות")
+                // Everything is read now: the phone may be locked by the end
+                // (training in the background), and then files cannot be read.
                 let fit = load(train.filter { !devIDs.contains($0.id) })
                 let dev = load(train.filter { devIDs.contains($0.id) })
+                let tests = load(test)
                 guard fit.count >= minFit else { return nil }
                 Diagnostics.stage("מתחיל אימון: \(fit.count) לאימון, \(dev.count) לבחירה")
                 // In the background, MLX runs on the CPU.
@@ -321,7 +324,7 @@ final class Coach: ObservableObject {
                 let m = here {
                     Metrics(version: model.version, date: Date(), trainCount: train.count,
                             trainMinutes: Double(train.map(\.frames).reduce(0, +)) / 25 / 60,
-                            test: model.evaluate(load(test), candidates: cands),
+                            test: model.evaluate(tests, candidates: cands),
                             dev: model.evaluate(dev, candidates: cands), info: info)
                 }
                 guard let data = here({ try? model.toData() }), (try? vault.write(data, as: "model.safetensors")) != nil
