@@ -268,7 +268,8 @@ final class Coach: ObservableObject {
         let vocab = PersonalModel.buildVocab(bank.all + entries.map(\.text))
         let cands = candidates
         let version = (metrics.last?.version ?? 0) + 1
-        let previous = fromScratch ? nil : model
+        let current = model
+        let previous = fromScratch ? nil : current
         let flag = stopFlag, away = away
         let minFit = Self.minToTrain / 2
         Diagnostics.begin("אימון (\(train.count) הקלטות)")
@@ -287,7 +288,9 @@ final class Coach: ObservableObject {
                 let dev = load(train.filter { devIDs.contains($0.id) })
                 guard fit.count >= minFit else { return nil }
                 Diagnostics.stage("מתחיל אימון: \(fit.count) לאימון, \(dev.count) לבחירה")
-                let (model, info) = Trainer.fit(train: fit, dev: dev, vocab: vocab, maxSeconds: seconds,
+                // In the background, MLX runs on the CPU.
+                func here<R>(_ body: () -> R) -> R { away.isSet ? Device.withDefaultDevice(.cpu, body) : body() }
+                var (model, info) = Trainer.fit(train: fit, dev: dev, vocab: vocab, maxSeconds: seconds,
                     from: previous,
                     progress: { epoch, epochs, score in
                         Diagnostics.stage("סבב \(epoch) מתוך \(epochs)")
@@ -304,10 +307,17 @@ final class Coach: ObservableObject {
                     device: { away.isSet ? .cpu : nil })
                 if mlxError.value != nil { return nil }
                 Diagnostics.stage("בודק")
+                // A training from scratch that was stopped early can be worse
+                // than the model it would replace: keep whichever reads the
+                // held-back recordings better.
+                if previous == nil, let current, current.vocab == model.vocab, !dev.isEmpty,
+                   let old = here({ current.evaluate(dev)?.cer }), let new = here({ model.evaluate(dev)?.cer }),
+                   old <= new {
+                    model = current
+                    info.keptPrevious = true
+                }
                 // Kept the previous model: it keeps its version number.
-                model.version = info.keptPrevious == true ? (previous?.version ?? version) : version
-                // In the background, the checks run on the CPU too.
-                func here<R>(_ body: () -> R) -> R { away.isSet ? Device.withDefaultDevice(.cpu, body) : body() }
+                model.version = info.keptPrevious == true ? (current?.version ?? version) : version
                 let m = here {
                     Metrics(version: model.version, date: Date(), trainCount: train.count,
                             trainMinutes: Double(train.map(\.frames).reduce(0, +)) / 25 / 60,
