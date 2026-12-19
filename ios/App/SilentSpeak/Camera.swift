@@ -264,7 +264,10 @@ struct CameraPreview: UIViewRepresentable {
         return v
     }
 
-    func updateUIView(_ uiView: View, context: Context) {}
+    func updateUIView(_ uiView: View, context: Context) {
+        // Put the session back if a picture that went away took it.
+        if uiView.preview.session !== session { uiView.preview.session = session }
+    }
 
     /// One picture at a time: a session feeds a single preview reliably.
     static func dismantleUIView(_ uiView: View, coordinator: ()) {
