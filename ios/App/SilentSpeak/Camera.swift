@@ -33,6 +33,7 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     private var times: [Double] = []
     private var lastFace = false
     private var capped = false
+    private var frameCount = 0
     private var finish: ((Clip) -> Void)?
 
     func start() {
@@ -120,6 +121,10 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        frameCount += 1
+        // Between recordings the face check only drives the indicator: every
+        // third frame is enough and keeps the phone cooler.
+        guard isRecording || frameCount % 3 == 0 else { return }
         let face = Self.facePoints(buffer)
         if (face != nil) != lastFace {
             lastFace = face != nil
@@ -188,9 +193,14 @@ struct CameraPreview: UIViewRepresentable {
         let v = View()
         v.preview.session = session
         v.preview.videoGravity = .resizeAspectFill
-        if let c = v.preview.connection, c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+        v.backgroundColor = .black
         return v
     }
 
     func updateUIView(_ uiView: View, context: Context) {}
+
+    /// One picture at a time: a session feeds a single preview reliably.
+    static func dismantleUIView(_ uiView: View, coordinator: ()) {
+        uiView.preview.session = nil
+    }
 }
