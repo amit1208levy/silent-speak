@@ -70,6 +70,7 @@ struct TrainView: View {
             }
 
             Section("עוד") {
+                NavigationLink("כל המשפטים") { SentencesView() }
                 NavigationLink("בדיקה עצמית (הקלטות מוכנות)") { SelfTestView() }
                 Button("מחק את כל ההקלטות והמודל", role: .destructive) { confirmErase = true }
                     .disabled(coach.training)
@@ -84,5 +85,23 @@ struct TrainView: View {
     private func pct(_ x: Double?) -> String {
         guard let x else { return "—" }
         return "\(Int((x * 100).rounded()))%"
+    }
+}
+
+/// The sentence bank, with how often each was recorded; test sentences marked.
+struct SentencesView: View {
+    @EnvironmentObject var coach: Coach
+
+    var body: some View {
+        let counts = Dictionary(coach.entries.map { ($0.text, 1) }, uniquingKeysWith: +)
+        List(coach.bank.all, id: \.self) { s in
+            HStack {
+                Text(s)
+                Spacer()
+                if Split.isTestSentence(s) { Text("מבחן").font(.caption).foregroundStyle(.orange) }
+                Text("\(counts[s] ?? 0)").monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("\(coach.bank.all.count) משפטים")
     }
 }

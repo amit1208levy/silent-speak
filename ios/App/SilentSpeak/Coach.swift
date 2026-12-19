@@ -115,16 +115,48 @@ final class Coach: ObservableObject {
         }
     }
 
-    /// Crops and encodes a clip, away from the screen's thread.
-    func features(_ clip: Camera.Clip) async throws -> Features {
-        let encoder = try await loadEncoder()
-        return try await Task.detached(priority: .userInitiated) {
-            let found = clip.points.filter { $0 != nil }.count
-            guard found >= max(2, clip.points.count / 20) else { throw Failure.noFace }
-            guard clip.frames.count >= Encoder.minFrames else { throw Failure.tooShort }
-            let crops = try MouthCrop.crops(frames: clip.frames, points: clip.points)
-            return try encoder.features(crops)
-        }.value
+    /// The outcome of one queued clip.
+    enum Outcome {
+        case saved(Entry, Reading?)
+        case read(Reading?)
+        case failed(String?, Error)
+    }
+
+    /// Clips waiting to be processed (the screen moves on at once).
+    @Published private(set) var pending = 0
+    private var tail: Task<Void, Never>?
+
+    /// Queues a clip: it is cropped at once (which frees the camera frames),
+    /// then encoded in order; with text it is saved, without it only read.
+    func enqueue(_ clip: Camera.Clip, text: String?, done: @escaping @MainActor (Outcome) -> Void) {
+        pending += 1
+        let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
+        let previous = tail
+        tail = Task { @MainActor in
+            await previous?.value
+            defer { self.pending -= 1 }
+            do {
+                let c = try await crops.value
+                let encoder = try await self.loadEncoder()
+                let f = try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
+                if let text {
+                    let reading = try self.add(text: text, features: f)
+                    guard let entry = self.entries.last else { throw Failure.noEncoder }
+                    done(.saved(entry, reading))
+                } else {
+                    done(.read(self.read(f)))
+                }
+            } catch {
+                done(.failed(text, error))
+            }
+        }
+    }
+
+    nonisolated static func crops(_ clip: Camera.Clip) throws -> [[UInt8]] {
+        let found = clip.points.filter { $0 != nil }.count
+        guard found >= max(2, clip.points.count / 20) else { throw Failure.noFace }
+        guard clip.frames.count >= Encoder.minFrames else { throw Failure.tooShort }
+        return try MouthCrop.crops(frames: clip.frames, points: clip.points)
     }
 
     /// Saves a recording and, when there is a model, says what it read.
@@ -134,11 +166,19 @@ final class Coach: ObservableObject {
         try vault.write(try r.toData(), as: "\(r.id).rec")
         entries.append(Entry(id: r.id, text: r.text, date: r.date, frames: features.frames))
         try saveIndex()
+        let reading = read(features, truth: r.isTest ? text : nil)
+        if r.isTest, reading != nil { rescoreTests() }
+        return reading
+    }
+
+    /// What the model reads in a clip, without keeping it: the letters it
+    /// sees, and the closest sentences. nil while there is no model, or
+    /// while it is training.
+    func read(_ features: Features, truth: String? = nil) -> Reading? {
         guard !training, let model else { return nil }
         let lp = model.logProbs(features)
         let closest = model.rank(features, candidates: candidates, top: 3, logProbs: lp)
-        let right = r.isTest ? closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(text) } : nil
-        if r.isTest { rescoreTests() }
+        let right = truth.map { t in closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(t) } ?? false }
         return Reading(text: model.decode(lp), closest: closest, right: right)
     }
 
