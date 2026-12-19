@@ -17,6 +17,11 @@ Lock Screen); an iPhone may not use the GPU in the background, so the rest of
 it runs on the CPU, more slowly. The build 1 feasibility test on bundled GRID
 recordings has been removed.
 
+The Training tab charts each version's score on the test sentences. Each
+version's model is kept (the last 20, about 9 MB each) and all of them are
+scored again on the same, current test recordings whenever those change, so
+the versions are compared fairly.
+
 How a recording flows: the camera (30 frames a second, upright, not
 mirrored) gives grey frames and Vision's face regions, reduced to four points
 (`FaceRegions`); the clip is brought to 25 frames a second (`Resample`),

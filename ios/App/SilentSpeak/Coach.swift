@@ -26,6 +26,9 @@ final class Coach: ObservableObject {
         var test: Evaluation?
         let dev: Evaluation?
         let info: TrainInfo
+        /// Which test recordings `test` was measured on (see testSet()); nil
+        /// before this was kept.
+        var testSet: String? = nil
     }
 
     struct Reading: Equatable {
@@ -194,7 +197,7 @@ final class Coach: ObservableObject {
         entries.append(Entry(id: r.id, text: r.text, date: r.date, frames: features.frames))
         try saveIndex()
         let reading = read(features, truth: r.isTest ? text : nil)
-        if r.isTest, reading != nil { rescoreTests() }
+        if r.isTest { rescoreAll() }
         return reading
     }
 
@@ -222,6 +225,7 @@ final class Coach: ObservableObject {
         try? vault?.delete("\(entry.id).rec")
         entries.removeAll { $0.id == entry.id }
         try? saveIndex()
+        if entry.isTest { rescoreAll() }
     }
 
     /// Everything on this phone: recordings, models, scores and the key.
@@ -325,10 +329,14 @@ final class Coach: ObservableObject {
                     Metrics(version: model.version, date: Date(), trainCount: train.count,
                             trainMinutes: Double(train.map(\.frames).reduce(0, +)) / 25 / 60,
                             test: model.evaluate(tests, candidates: cands),
-                            dev: model.evaluate(dev, candidates: cands), info: info)
+                            dev: model.evaluate(dev, candidates: cands), info: info,
+                            testSet: Coach.testSet(test))
                 }
                 guard let data = here({ try? model.toData() }), (try? vault.write(data, as: "model.safetensors")) != nil
                 else { return nil }
+                // Each version is also kept on its own, so that the chart can
+                // score them all on the same test recordings.
+                if info.keptPrevious != true { try? vault.write(data, as: Coach.versionFile(model.version)) }
                 return (model, m)
             }
             Diagnostics.end()
@@ -344,6 +352,8 @@ final class Coach: ObservableObject {
                     self.model = result.0
                     self.metrics.append(result.1)
                     try? self.saveMetrics()
+                    self.pruneVersions()
+                    self.rescoreAll()
                     self.status = result.1.info.keptPrevious == true
                         ? "המודל הקודם נשאר: המודל החדש לא יצא טוב יותר בבדיקה." : ""
                 } else {
@@ -353,13 +363,66 @@ final class Coach: ObservableObject {
         }
     }
 
-    /// Scores the current model on all test recordings again (after a new one).
-    private func rescoreTests() {
-        guard let model, let vault, !metrics.isEmpty else { return }
-        let samples = testEntries.compactMap { Coach.sample(vault, $0) }
-        let cands = candidates
-        metrics[metrics.count - 1].test = onDevice { model.evaluate(samples, candidates: cands) }
-        try? saveMetrics()
+    // MARK: scores of every version
+
+    /// The most versions whose model is kept for the chart (about 9 MB each).
+    static let keptVersions = 20
+    nonisolated static func versionFile(_ version: Int) -> String { "model-v\(version).safetensors" }
+
+    /// Names a set of test recordings: it changes when one is added or deleted.
+    nonisolated static func testSet(_ tests: [Entry]) -> String {
+        "\(tests.count)-\(tests.last?.id ?? "")"
+    }
+
+    /// True while older versions are being scored on the current test recordings.
+    @Published private(set) var rescoring = false
+    private var rescoreAgain = false
+
+    /// Scores every kept version on all the current test recordings, so the
+    /// chart compares them on the same recordings. Versions whose model was
+    /// not kept (from before this) keep the score they had.
+    func rescoreAll() {
+        guard let vault, !training, !testEntries.isEmpty, !metrics.isEmpty else { return }
+        if rescoring { rescoreAgain = true; return }
+        let tests = testEntries, cands = candidates, away = away, current = model
+        let set = Coach.testSet(tests)
+        let todo = metrics.indices.filter { metrics[$0].testSet != set }.map { ($0, metrics[$0].version) }
+        guard !todo.isEmpty else { return }
+        rescoring = true
+        Task.detached(priority: .utility) { [weak self] in
+            let samples = tests.compactMap { Coach.sample(vault, $0) }
+            var scores: [Int: Evaluation] = [:]
+            var models: [Int: PersonalModel] = [:]
+            for (i, version) in todo {
+                let m: PersonalModel? = models[version]
+                    ?? (current?.version == version ? current : nil)
+                    ?? ((try? vault.read(Coach.versionFile(version))) ?? nil).flatMap { try? PersonalModel.from(data: $0) }
+                guard let m else { continue }
+                models[version] = m
+                let e = away.isSet ? Device.withDefaultDevice(.cpu) { m.evaluate(samples, candidates: cands) }
+                                   : m.evaluate(samples, candidates: cands)
+                if let e { scores[i] = e }
+            }
+            await MainActor.run {
+                guard let self else { return }
+                for (i, e) in scores where i < self.metrics.count {
+                    self.metrics[i].test = e
+                    self.metrics[i].testSet = set
+                }
+                try? self.saveMetrics()
+                self.rescoring = false
+                if self.rescoreAgain {
+                    self.rescoreAgain = false
+                    self.rescoreAll()
+                }
+            }
+        }
+    }
+
+    /// Keeps the models of the last keptVersions versions only.
+    private func pruneVersions() {
+        let versions = Set(metrics.map(\.version)).sorted()
+        for v in versions.dropLast(Self.keptVersions) { try? vault?.delete(Self.versionFile(v)) }
     }
 
     // MARK: storage

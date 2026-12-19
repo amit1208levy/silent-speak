@@ -59,6 +59,14 @@ struct TrainView: View {
             }
 
             Section {
+                ProgressChart()
+            } header: {
+                Text("השתפרות")
+            } footer: {
+                Text("כל גרסה נבדקת על משפטי המבחן, שהמודל אף פעם לא מתאמן עליהם.")
+            }
+
+            Section {
                 if coach.metrics.isEmpty {
                     Text("עוד אין מודל.").foregroundStyle(.secondary)
                 }
