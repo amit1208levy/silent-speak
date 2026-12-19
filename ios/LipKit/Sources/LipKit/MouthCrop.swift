@@ -98,6 +98,30 @@ public enum MouthCrop {
     ]
     public static let size = 96
     public static let inner = 88
+    /// The mean face's mouth width (corners 48 to 54) on the same canvas.
+    public static let referenceMouthWidth: Float = 45.03
+
+    /// How wide the mouth comes out in the aligned crop, as a share of the
+    /// mean face's: about 1 when the four points are right. Far from 1 (the
+    /// whole face in the crop, or only part of the lips) means the points are
+    /// wrong and the crop is not what the model was trained on.
+    public static func mouthScale(_ p: FacePoints, lips: [SIMD2<Float>]) -> Float? {
+        guard !lips.isEmpty, let tf = Similarity.fit(from: p, to: reference) else { return nil }
+        let xs = lips.map { tf.apply($0).x }
+        return ((xs.max() ?? 0) - (xs.min() ?? 0)) / referenceMouthWidth
+    }
+    public static let mouthScaleRange: ClosedRange<Float> = 0.6...1.6
+
+    /// The four corners of the part of the frame that becomes the encoder's
+    /// 88x88 input, in frame pixels (for drawing it over the frame).
+    public static func cropCorners(_ sm: FacePoints) -> [SIMD2<Float>]? {
+        guard let tf = Similarity.fit(from: sm, to: reference) else { return nil }
+        let mouth = tf.apply(sm[3])
+        let cx = min(max((mouth.x.rounded(.toNearestOrEven)) - Float(size / 2), 0), Float(256 - size)) + Float(size / 2)
+        let cy = min(max((mouth.y.rounded(.toNearestOrEven)) - Float(size / 2), 0), Float(256 - size)) + Float(size / 2)
+        let h = Float(inner) / 2, inv = tf.inverse
+        return [SIMD2(cx - h, cy - h), SIMD2(cx + h, cy - h), SIMD2(cx + h, cy + h), SIMD2(cx - h, cy + h)].map(inv.apply)
+    }
 
     /// Frames without a face take their points from the nearest frames with
     /// one (linear in between, held at the ends). nil when no frame has one.

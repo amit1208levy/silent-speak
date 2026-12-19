@@ -28,6 +28,14 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         get { mouthLock.withLock { wantMouth } }
         set { mouthLock.withLock { wantMouth = newValue }; if !newValue { mouthView = nil } }
     }
+    /// Instead of the crop, the whole frame with what the face finder found
+    /// drawn on it (the four points, the outlines, and the square that is
+    /// cut out), to see why a crop is wrong. Set by the screen.
+    var showPoints: Bool {
+        get { mouthLock.withLock { wantPoints } }
+        set { mouthLock.withLock { wantPoints = newValue } }
+    }
+    private var wantPoints = false
     private let mouthLock = NSLock()
     private var wantMouth = false
     /// Recent face points (time, points) for the live crop's smoothing.
@@ -36,7 +44,7 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     private var steady = FaceSteadiness()
     private var lastSeen = -Double.infinity
     /// Why a found face was kept or left out.
-    enum Check { case kept, shape, jump }
+    enum Check { case kept, shape, scale, jump }
     /// The last 30 checks.
     private var leftOut: [Check] = []
     private var leftOutShareSeen = 0.0
@@ -166,22 +174,29 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             let plausible = f.shape.map {
                 FaceRegions.mouthWidthsRange.contains($0.mouthWidths) && FaceRegions.dropRange.contains($0.drop)
             } ?? false
-            let check: Check = !plausible ? .shape : steady.accept(f.points, at: t) ? .kept : .jump
+            // A crop of the wrong size (the whole face, or part of the lips).
+            let rightSize = f.scale.map { MouthCrop.mouthScaleRange.contains($0) } ?? false
+            let check: Check = !plausible ? .shape : !rightSize ? .scale : steady.accept(f.points, at: t) ? .kept : .jump
             if check != .kept { face = nil }
             leftOut.append(check)
             if leftOut.count > 30 { leftOut.removeFirst() }
-            let shape = leftOut.filter { $0 == .shape }.count, jump = leftOut.filter { $0 == .jump }.count
-            let share = Double(shape + jump) / Double(leftOut.count)
+            let shape = leftOut.filter { $0 == .shape }.count, scale = leftOut.filter { $0 == .scale }.count
+            let jump = leftOut.filter { $0 == .jump }.count
+            let share = Double(shape + scale + jump) / Double(leftOut.count)
             if abs(share - leftOutShareSeen) >= 0.05 || (share == 0) != (leftOutShareSeen == 0) || frameCount % 30 == 0 {
                 leftOutShareSeen = share
-                let why = share < 0.2 ? "" : String(
-                    format: "צורה %d · קפיצה %d · %.2f / %.2f",
-                    shape, jump, f.shape?.mouthWidths ?? 0, f.shape?.drop ?? 0)
+                let why = share < 0.2 && !showPoints ? "" : String(
+                    format: "צורה %d · גודל %d · קפיצה %d · %.2f / %.2f / %.2f",
+                    shape, scale, jump, f.shape?.mouthWidths ?? 0, f.shape?.drop ?? 0, f.scale ?? 0)
                 DispatchQueue.main.async { self.leftOutShare = share; self.leftOutWhy = why }
             }
         }
-        if showMouth, frameCount % 3 == 0, found == nil || face != nil {
-            updateMouthView(buffer, face: face, time: t)
+        if showMouth, frameCount % 3 == 0 {
+            if showPoints {
+                updatePointsView(buffer, found: found, kept: face != nil)
+            } else if found == nil || face != nil {
+                updateMouthView(buffer, face: face, time: t)
+            }
         }
         guard isRecording else { return }
         if let first = times.first, t - first > Self.maxSeconds {
@@ -213,10 +228,49 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         DispatchQueue.main.async { if self.showMouth { self.mouthView = image } }
     }
 
+    /// The whole frame with the face finder's outlines (yellow), its box
+    /// (blue), the four points (red: right eye, blue: left eye, green: nose,
+    /// purple: mouth) and the square cut out for the model (green when the
+    /// frame is kept, red when it is left out).
+    private func updatePointsView(_ buffer: CVPixelBuffer, found: Found?, kept: Bool) {
+        guard let gray = Self.gray(buffer),
+              let frame = Self.grayImage(gray.pixels, width: gray.width, height: gray.height) else { return }
+        let size = CGSize(width: gray.width, height: gray.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            frame.draw(in: CGRect(origin: .zero, size: size))
+            guard let f = found else { return }
+            let c = ctx.cgContext
+            func pt(_ p: SIMD2<Float>) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
+            c.setLineWidth(2)
+            c.setStrokeColor(UIColor.cyan.cgColor)
+            c.stroke(f.box)
+            UIColor.yellow.setFill()
+            for p in f.outlines.joined() { c.fillEllipse(in: CGRect(x: CGFloat(p.x) - 2, y: CGFloat(p.y) - 2, width: 4, height: 4)) }
+            for (p, color) in zip(f.points, [UIColor.red, .blue, .green, .magenta]) {
+                color.setFill()
+                c.fillEllipse(in: CGRect(x: CGFloat(p.x) - 6, y: CGFloat(p.y) - 6, width: 12, height: 12))
+            }
+            if let corners = MouthCrop.cropCorners(f.points) {
+                c.setStrokeColor((kept ? UIColor.green : UIColor.red).cgColor)
+                c.setLineWidth(3)
+                c.addLines(between: corners.map(pt))
+                c.closePath()
+                c.strokePath()
+            }
+        }
+        DispatchQueue.main.async { if self.showMouth { self.mouthView = image } }
+    }
+
     static func grayImage(_ pixels: [UInt8], side: Int) -> UIImage? {
-        guard pixels.count == side * side,
+        grayImage(pixels, width: side, height: side)
+    }
+
+    static func grayImage(_ pixels: [UInt8], width: Int, height: Int) -> UIImage? {
+        guard pixels.count == width * height,
               let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let cg = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
+              let cg = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,
                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
                                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { return nil }
@@ -238,9 +292,19 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
 
     /// Vision's face regions reduced to the model's four points, in pixels
     /// with y down. nil when there is no face.
-    /// The four face points, and the face's proportions (nil when they
-    /// cannot be measured).
-    static func facePoints(_ buffer: CVPixelBuffer) -> (points: FacePoints, shape: (mouthWidths: Float, drop: Float)?)? {
+    /// What the face finder found in one frame.
+    struct Found {
+        let points: FacePoints
+        /// The face's proportions (nil when they cannot be measured).
+        let shape: (mouthWidths: Float, drop: Float)?
+        /// The mouth's width in the crop, as a share of the mean face's.
+        let scale: Float?
+        /// Eye, nose and lip outlines, and the face's box (for the points view).
+        let outlines: [[SIMD2<Float>]]
+        let box: CGRect
+    }
+
+    static func facePoints(_ buffer: CVPixelBuffer) -> Found? {
         let request = VNDetectFaceLandmarksRequest()
         let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up)
         guard (try? handler.perform([request])) != nil,
@@ -256,8 +320,13 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             r.pointsInImage(imageSize: size).map { SIMD2(Float($0.x), Float(CGFloat(h) - $0.y)) }
         }
         let lips = px(outer) + px(inner)
-        guard let p = FaceRegions.fourPoints(eyes: [px(leftEye), px(rightEye)], nose: px(nose), lips: lips) else { return nil }
-        return (p, FaceRegions.proportions(p, lips: lips))
+        let eyes = [px(leftEye), px(rightEye)]
+        guard let p = FaceRegions.fourPoints(eyes: eyes, nose: px(nose), lips: lips) else { return nil }
+        let b = VNImageRectForNormalizedRect(face.boundingBox, w, h)
+        return Found(points: p, shape: FaceRegions.proportions(p, lips: lips),
+                     scale: MouthCrop.mouthScale(p, lips: lips),
+                     outlines: eyes + [px(nose), lips],
+                     box: CGRect(x: b.minX, y: CGFloat(h) - b.maxY, width: b.width, height: b.height))
     }
 }
 

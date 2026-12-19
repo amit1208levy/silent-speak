@@ -236,6 +236,34 @@ private final class Counter: @unchecked Sendable {
         #expect(FaceRegions.plausible(turned, lips: lips.map(turn)))
     }
 
+    @Test func backgroundRefusalIsRecognised() {
+        // As iOS reported it on the phone (a training step after the app left).
+        let msg = "Command buffer execution failed: [METAL] Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)."
+        #expect(Compute.isBackgroundRefusal(msg))
+        #expect(!Compute.isBackgroundRefusal("[METAL] Command buffer execution failed: Caused GPU Timeout Error"))
+        Compute.inBackground = true
+        let v = Compute.run { (MLXArray([1, 2, 3] as [Float]) * 2).sum().item(Float.self) }
+        Compute.inBackground = false
+        #expect(v == 12)
+    }
+
+    @Test func mouthScaleFindsAWrongCrop() throws {
+        // The mean face itself: the mouth comes out its own width.
+        let ref = MouthCrop.reference
+        let m = ref[3]
+        let lips: [SIMD2<Float>] = [m - SIMD2(22.5, 0), m + SIMD2(22.5, 0), m - SIMD2(0, 8), m + SIMD2(0, 8)]
+        let one = try #require(MouthCrop.mouthScale(ref, lips: lips))
+        #expect(abs(one - 45 / MouthCrop.referenceMouthWidth) < 1e-3)
+        // Eyes and nose three times too far from the mouth: the crop would
+        // hold the whole face, and the mouth comes out far too small.
+        let spread = ref.map { m + 3 * ($0 - m) }
+        let small = try #require(MouthCrop.mouthScale(spread, lips: lips))
+        #expect(!MouthCrop.mouthScaleRange.contains(small))
+        // The drawn square is the 88x88 the encoder sees, around the mouth.
+        let c = try #require(MouthCrop.cropCorners(ref))
+        #expect(abs(c[1].x - c[0].x - 88) < 1e-3 && abs(c[3].y - c[0].y - 88) < 1e-3)
+    }
+
     @Test func steadinessLeavesOutSuddenJumps() {
         var s = FaceSteadiness()
         func face(_ eyes: Float) -> FacePoints { [SIMD2(100, 100), SIMD2(100 + eyes, 100), SIMD2(130, 135), SIMD2(130, 160)] }
