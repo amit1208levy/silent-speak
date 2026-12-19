@@ -1,0 +1,9 @@
+# Versions the encoder conversion was checked with (ios/tools/convert_encoder.py).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0
+coremltools==9.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+huggingface_hub==2.8.0
+sentencepiece==0.2.3
+six==1.17.0

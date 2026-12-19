@@ -2,10 +2,10 @@ name: iOS
 
 on:
   pull_request:
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "sentences/**", "silentspeak/engine.py", "third_party/**", ".github/workflows/ios.yml"]
   push:
     branches: [main]
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "sentences/**", "silentspeak/engine.py", "third_party/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
     inputs:
       testflight:
@@ -55,10 +55,37 @@ jobs:
           -Xcc -I/usr/include/x86_64-linux-gnu -Xcxx -I/usr/include/x86_64-linux-gnu
           -Xlinker -L/usr/lib/gcc/x86_64-linux-gnu/13
 
+  # The visual encoder in Core ML. Converting it needs the 1 GB weights, so
+  # it is done once on Linux and kept in the cache until the conversion or
+  # the model code changes; the macOS job only restores it.
+  encoder:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "key=lipencoder-${{ hashFiles('ios/tools/convert_encoder.py', 'ios/tools/requirements-convert.txt', 'silentspeak/engine.py', 'third_party/auto_avsr/**') }}" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/encoder
+          key: ${{ steps.key.outputs.key }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Convert
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q -r ios/tools/requirements-convert.txt
+          python ios/tools/convert_encoder.py build/encoder
+
   # The iPhone app. On pull requests it is built without signing; on main
   # (or when started by hand) it is signed and uploaded to TestFlight.
   app:
-    needs: lipkit
+    needs: [lipkit, encoder]
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -71,6 +98,14 @@ jobs:
           sudo xcode-select -s "$xcode"
           xcodebuild -version
           xcodebuild -downloadComponent MetalToolchain || echo "Metal toolchain already present"
+      - name: Restore the Core ML encoder
+        uses: actions/cache/restore@v4
+        with:
+          path: build/encoder
+          key: ${{ needs.encoder.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Put the encoder in the app
+        run: cp -R build/encoder/LipEncoder.mlpackage ios/App/SilentSpeak/Resources/
       - name: Generate the Xcode project
         working-directory: ios/App
         env:

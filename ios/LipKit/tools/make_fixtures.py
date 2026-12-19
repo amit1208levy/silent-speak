@@ -1,6 +1,9 @@
 """Reference outputs from the PyTorch code, for LipKit's tests.
 
-Run from the repository root:  python ios/LipKit/tools/make_fixtures.py
+Run from the repository root:
+    python ios/LipKit/tools/make_fixtures.py [CLIP.json]
+CLIP.json (optional) is a clip saved by the web page's debug export: frames
+as JPEG data URLs and four face points per frame; it gives the crop fixture.
 Writes small safetensors files into ios/LipKit/Tests/LipKitTests/Fixtures.
 """
 import json
@@ -13,7 +16,7 @@ import torch
 from silentspeak.personal import Head
 
 OUT = Path(__file__).resolve().parents[1] / "Tests" / "LipKitTests" / "Fixtures"
-DT = {np.float32: "F32", np.int32: "I32"}
+DT = {np.float32: "F32", np.int32: "I32", np.uint8: "U8"}
 
 
 def save(path, arrays, meta):
@@ -74,8 +77,32 @@ def head_fixture():
     save(OUT / "head.safetensors", arrays, {"lengths": lengths, "input": d_in, "hidden": d, "outputs": n_out})
 
 
+
+
+def crop_fixture(clip_json):
+    """Real browser frames and face points (some frames without a face), and
+    the Python crops for them."""
+    import base64
+    import cv2
+    from silentspeak.engine import mouth_crops
+    clip = json.load(open(clip_json))
+    frames, points = [], []
+    for data_url, p in list(zip(clip["frames"], clip["points"]))[:8]:
+        jpg = np.frombuffer(base64.b64decode(data_url.split(",", 1)[1]), np.uint8)
+        frames.append(cv2.cvtColor(cv2.imdecode(jpg, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB))
+        points.append(None if p is None else np.asarray(p, np.float32))
+    crops = mouth_crops(frames, points)
+    pts = np.stack([np.full((4, 2), np.nan, np.float32) if p is None else p for p in points])
+    save(OUT / "crop.safetensors",
+         {"frames": np.stack(frames).astype(np.uint8), "points": pts, "crops": crops.astype(np.uint8)},
+         {"note": "frames RGB; points NaN where no face was found"})
+
+
 if __name__ == "__main__":
+    import sys
     OUT.mkdir(parents=True, exist_ok=True)
     ctc_fixture()
     head_fixture()
+    if len(sys.argv) > 1:
+        crop_fixture(sys.argv[1])
     print("fixtures written to", OUT)

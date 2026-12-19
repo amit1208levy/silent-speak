@@ -84,10 +84,12 @@ public struct TrainInfo: Sendable, Codable {
 public enum Trainer {
     /// Train a new model; returns the best one on dev (or on training loss
     /// when there is no dev set). progress(epoch, epochs, score) after each
-    /// epoch; return false from shouldContinue to stop early.
+    /// epoch; onStep(steps done) after each optimiser step; return false from
+    /// shouldContinue to stop early (checked after every step).
     public static func fit(train: [Sample], dev: [Sample], vocab: [String], maxSeconds: Double = 300,
                            maxEpochs: Int = 200, seed: UInt64 = 0, hiddenSize: Int = 256,
                            progress: ((Int, Int, Double) -> Void)? = nil,
+                           onStep: ((Int) -> Void)? = nil,
                            shouldContinue: (() -> Bool)? = nil) -> (PersonalModel, TrainInfo) {
         precondition(!train.isEmpty, "nothing to train on")
         MLXRandom.seed(seed)
@@ -143,6 +145,8 @@ public enum Trainer {
                 total += Double(loss[0].item(Float.self)) * Double(ids.count)
                 steps += 1
                 if warm == nil { warm = Date() }
+                onStep?(steps)
+                if let shouldContinue, !shouldContinue() { break }
             }
             head.train(false)
             let score = dev.isEmpty ? total / Double(train.count) : (model.evaluate(dev)?.cer ?? .infinity)

@@ -3,6 +3,7 @@ import UIKit
 
 struct SelfTestView: View {
     @StateObject private var test = SelfTest()
+    @Environment(\.scenePhase) private var phase
     @State private var recordings = 100
     @State private var minutes = 5.0
 
@@ -33,7 +34,7 @@ struct SelfTestView: View {
                         UIApplication.shared.isIdleTimerDisabled = true
                         test.run(recordings: recordings, seconds: minutes * 60)
                     }
-                    if test.failed { Text(test.status).foregroundStyle(.red) }
+                    if test.failed { Text(test.status).foregroundStyle(.red).textSelection(.enabled) }
                 }
             }
             ForEach(test.results) { r in
@@ -57,6 +58,13 @@ struct SelfTestView: View {
         .navigationTitle("בדיקת אימון")
         .onChange(of: test.running) { _, running in
             if !running { UIApplication.shared.isIdleTimerDisabled = false }
+        }
+        .onChange(of: phase) { _, p in
+            // iOS ends apps that use the GPU in the background.
+            if p == .background, test.running {
+                Diagnostics.stage("האפליקציה עברה לרקע")
+                test.stop()
+            }
         }
     }
 
