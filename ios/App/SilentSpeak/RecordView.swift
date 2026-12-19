@@ -21,6 +21,8 @@ struct RecordView: View {
     @EnvironmentObject var camera: Camera
     /// Shows the mouth crop the reading model sees, to check it is centred and steady.
     @AppStorage("showMouth") private var showMouth = false
+    /// Tapping the mouth view switches it to the whole frame with the points.
+    @State private var showPoints = false
     // Kept when iOS closes the app in the background (it does, to free
     // memory), so coming back shows the same mode and sentence.
     @SceneStorage("record.mode") private var mode = Mode.train
@@ -83,6 +85,7 @@ struct RecordView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             camera.showMouth = showMouth
+            camera.showPoints = showPoints
             if sentence.isEmpty, mode != .free { sentence = coach.prompt(test: mode == .test) }
             camera.autoStop = { if camera.recording { stop() } }
             camera.start()
@@ -96,29 +99,39 @@ struct RecordView: View {
         }
     }
 
+    private var mouthCaption: String {
+        var text = showPoints ? "נקודות הפנים" : "מה שהמודל רואה"
+        if camera.leftOutShare > 0 { text += " · \(Int((camera.leftOutShare * 100).rounded()))% נפסלו" }
+        return text + " · הקש להחלפה"
+    }
+
     /// The model's view of the mouth, as it will be cropped from a recording.
     private var mouthView: some View {
         VStack(spacing: 2) {
             Group {
                 if let img = camera.mouthView {
-                    Image(uiImage: img).resizable().interpolation(.none)
+                    Image(uiImage: img).resizable().interpolation(showPoints ? .medium : .none)
+                        .aspectRatio(contentMode: .fit)
                 } else {
                     Color.black.overlay { Image(systemName: "mouth").foregroundStyle(.gray) }
                 }
             }
             .frame(width: 180, height: 180)
+            .background(.black)
             .overlay {
                 // The mouth should sit around the middle, and stay there.
-                Path { p in
+                if !showPoints { Path { p in
                     p.move(to: CGPoint(x: 90, y: 75)); p.addLine(to: CGPoint(x: 90, y: 105))
                     p.move(to: CGPoint(x: 75, y: 90)); p.addLine(to: CGPoint(x: 105, y: 90))
                 }
-                .stroke(.green.opacity(0.6), lineWidth: 1)
+                .stroke(.green.opacity(0.6), lineWidth: 1) }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
-            Text(camera.leftOutShare > 0
-                 ? "מה שהמודל רואה · \(Int((camera.leftOutShare * 100).rounded()))% נפסלו"
-                 : "מה שהמודל רואה").font(.caption).foregroundStyle(.white)
+            .onTapGesture {
+                showPoints.toggle()
+                camera.showPoints = showPoints
+            }
+            Text(mouthCaption).font(.caption).foregroundStyle(.white)
                 .padding(.horizontal, 4).background(.black.opacity(0.5), in: Capsule())
             if !camera.leftOutWhy.isEmpty {
                 Text(camera.leftOutWhy).font(.caption2.monospacedDigit()).foregroundStyle(.white)
