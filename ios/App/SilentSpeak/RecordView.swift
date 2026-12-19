@@ -13,11 +13,15 @@ struct RecordView: View {
     @State private var reading: Coach.Reading?
     @State private var last: Coach.Entry?
     @State private var startedAt: Date?
+    @State private var visible = false
 
     var body: some View {
         VStack(spacing: 14) {
             ZStack(alignment: .topLeading) {
-                CameraPreview(session: camera.session)
+                Group {
+                    // Only the tab on screen shows the camera: a session feeds one picture.
+                    if visible { CameraPreview(session: camera.session) } else { Color.black }
+                }
                     .frame(maxWidth: .infinity)
                     .frame(height: 260)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -52,7 +56,18 @@ struct RecordView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(camera.recording ? .red : .accentColor)
-            .disabled(busy || !coach.canRecord || camera.state != .running)
+            .disabled(busy || !coach.canRecord || !coach.encoderReady || camera.state != .running)
+
+            if coach.canRecord, coach.encoderFailed {
+                Button("לא הצלחתי לטעון את מודל הקריאה. לנסות שוב") { Task { try? await coach.loadEncoder() } }
+                    .font(.footnote)
+            } else if coach.canRecord, !coach.encoderReady {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("מכין את מודל הקריאה… בפעם הראשונה אחרי התקנה זה יכול לקחת עד דקה.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
 
             HStack {
                 Button("משפט אחר") { sentence = coach.prompt(test: test, skip: sentence) }
@@ -80,7 +95,9 @@ struct RecordView: View {
         }
         .padding()
         .navigationTitle(test ? "מבחן" : "הקלטה")
+        .onDisappear { visible = false }
         .onAppear {
+            visible = true
             if sentence.isEmpty { sentence = coach.prompt(test: test) }
             camera.autoStop = { if camera.recording { toggle() } }
             camera.start()
@@ -97,6 +114,7 @@ struct RecordView: View {
         }
         busy = true
         let text = sentence
+        let started = Date()
         camera.stopRecording { clip in
             Task {
                 defer { busy = false }
@@ -105,7 +123,8 @@ struct RecordView: View {
                     reading = try coach.add(text: text, features: f)
                     last = coach.entries.last
                     let n = coach.entries.filter { $0.isTest == test }.count
-                    message = "נשמרה (\(n) \(test ? "הקלטות מבחן" : "הקלטות אימון"))."
+                    let took = Date().timeIntervalSince(started)
+                    message = "נשמרה (\(n) \(test ? "הקלטות מבחן" : "הקלטות אימון")) · עיבוד \(String(format: "%.1f", took)) שנ׳"
                     sentence = coach.prompt(test: test, skip: text)
                 } catch Coach.Failure.noFace {
                     message = "לא נמצאו פנים בהקלטה. נסה שוב מול המצלמה."

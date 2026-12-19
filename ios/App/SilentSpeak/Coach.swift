@@ -50,7 +50,11 @@ final class Coach: ObservableObject {
     @Published private(set) var storageFailed = false
 
     private var vault: Vault?
-    private var encoder: Encoder?
+    private var encoderTask: Task<Encoder, Error>?
+    /// The reading model loads once per launch; the first launch after an
+    /// install also prepares it for this phone's chip, which can take a minute.
+    @Published private(set) var encoderReady = false
+    @Published private(set) var encoderFailed = false
     private let stopFlag = SelfTest.StopFlag()
 
     init() {
@@ -93,12 +97,27 @@ final class Coach: ObservableObject {
 
     // MARK: recording
 
+    /// Starts loading the encoder (once); recording waits for it.
+    @discardableResult
+    func loadEncoder() async throws -> Encoder {
+        if encoderTask == nil {
+            encoderTask = Task.detached(priority: .userInitiated) { try Encoder() }
+        }
+        do {
+            let e = try await encoderTask!.value
+            encoderReady = true
+            encoderFailed = false
+            return e
+        } catch {
+            encoderTask = nil
+            encoderFailed = true
+            throw error
+        }
+    }
+
     /// Crops and encodes a clip, away from the screen's thread.
     func features(_ clip: Camera.Clip) async throws -> Features {
-        if encoder == nil {
-            encoder = try await Task.detached(priority: .userInitiated) { try Encoder() }.value
-        }
-        guard let encoder else { throw Failure.noEncoder }
+        let encoder = try await loadEncoder()
         return try await Task.detached(priority: .userInitiated) {
             let found = clip.points.filter { $0 != nil }.count
             guard found >= max(2, clip.points.count / 20) else { throw Failure.noFace }
