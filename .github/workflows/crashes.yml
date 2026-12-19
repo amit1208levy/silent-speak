@@ -1,0 +1,30 @@
+# Fetch the crash reports testers shared from TestFlight. Runs when started by
+# hand, or on a push to a branch named crash-logs; the reports are kept as a
+# private artifact for three days.
+name: TestFlight crashes
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**crash-logs"]
+    paths: ["ios/scripts/crashes.py", ".github/workflows/crashes.yml"]
+permissions:
+  contents: read
+jobs:
+  crashes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q cryptography==50.0.1
+      - name: Download
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+        run: python ios/scripts/crashes.py crashes
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crashes
+          path: crashes
+          retention-days: 3
