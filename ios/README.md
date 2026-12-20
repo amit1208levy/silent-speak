@@ -4,8 +4,8 @@ The iPhone app runs everything on the phone: the camera, the visual encoder
 (Core ML) and the personal model, which is also trained on the phone (MLX).
 Nothing is sent anywhere.
 
-Status: **build 3.** Record Hebrew sentences with the front camera (hold to
-record; the clips are processed in the background), train the personal model
+Status: **build 3.** Record Hebrew sentences with the front camera (tap to
+start and tap again to stop; the clips are processed in the background), train the personal model
 on the phone, and test it on sentences it never trained on.
 
 Training continues from the current model by default (a gentler, shorter
