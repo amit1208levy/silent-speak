@@ -38,10 +38,15 @@ fi
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$key"
       -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 
+# The archive is not signed: signing it would make Xcode create a new
+# development certificate on every fresh build machine (its private key stays
+# there), and Apple allows only a few, after which builds stop. The export
+# below signs the app with Apple's cloud-managed distribution certificate,
+# which needs no certificate on this machine.
 xcodebuild archive -project ios/App/SilentSpeak.xcodeproj -scheme SilentSpeak \
   -configuration Release -destination generic/platform=iOS \
   -archivePath "$work/SilentSpeak.xcarchive" \
-  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" "${auth[@]}"
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
 cat > "$work/export.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
