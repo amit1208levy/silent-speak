@@ -2,18 +2,17 @@ import LipKit
 import SwiftUI
 import UIKit
 
-/// The one camera screen. Three modes:
+/// The one camera screen. Two modes:
 /// - Recording: a training sentence to say; saved for training.
-/// - Test: a sentence the model never trains on; saved, and the screen shows
-///   what the model read and whether it was right (this is the score).
-/// - Free: say any sentence; the screen shows what the model read. Nothing
-///   is kept.
+/// - Test: say whatever you choose; the screen shows what the model read and
+///   you mark it right or wrong. Only that verdict is kept (the chart of
+///   progress is drawn from it); the clip is not.
 /// One screen (not one per tab) so that there is only ever one camera picture.
-/// Hold the button while saying the sentence; on release the next sentence
+/// Tap to start and tap again at the end of the sentence; the next sentence
 /// appears at once and the clip is processed in the background.
 struct RecordView: View {
     enum Mode: String, CaseIterable, Identifiable {
-        case train = "הקלטה", test = "מבחן", free = "חופשי"
+        case train = "הקלטה", test = "מבחן"
         var id: Self { self }
     }
 
@@ -39,6 +38,8 @@ struct RecordView: View {
     @State private var reading: Coach.Reading?
     @State private var last: Coach.Entry?
     @State private var readingFor: String?
+    /// The verdict given on the reading on screen (test mode), if any.
+    @State private var verdict: Coach.Judgment?
 
     var body: some View {
         ScrollView {
@@ -88,7 +89,10 @@ struct RecordView: View {
 
                 status
 
-                if let reading { ReadingView(reading: reading, said: readingFor, big: mode != .train) }
+                if let reading {
+                    ReadingView(reading: reading, said: readingFor, big: mode != .train)
+                    if mode == .test { judge }
+                }
             }
             .padding()
         }
@@ -111,7 +115,7 @@ struct RecordView: View {
         .onAppear {
             camera.showMouth = showMouth
             camera.showPoints = showPoints
-            if sentence.isEmpty, mode != .free { sentence = coach.prompt(test: mode == .test) }
+            if sentence.isEmpty, mode == .train { sentence = coach.prompt(test: false) }
             camera.autoStop = { armed = false; if camera.recording { stop() } }
             camera.start()
         }
@@ -120,7 +124,8 @@ struct RecordView: View {
             reading = nil
             message = ""
             last = nil
-            sentence = m == .free ? "" : coach.prompt(test: m == .test)
+            verdict = nil
+            sentence = m == .train ? coach.prompt(test: false) : ""
         }
     }
 
@@ -188,8 +193,8 @@ struct RecordView: View {
 
     @ViewBuilder private var prompt: some View {
         switch mode {
-        case .train, .test:
-            Text(mode == .test ? "משפט מבחן (המודל לא מתאמן עליו). תגיד בלי קול:" : "תגיד בלי קול:")
+        case .train:
+            Text("תגיד בלי קול:")
                 .font(.subheadline).foregroundStyle(.secondary)
             Text(sentence)
                 .font(.system(size: 30, weight: .bold))
@@ -197,7 +202,7 @@ struct RecordView: View {
                 .minimumScaleFactor(0.5)
                 .frame(minHeight: 70)
             HStack {
-                Button("משפט אחר") { sentence = coach.prompt(test: mode == .test, skip: sentence) }
+                Button("משפט אחר") { sentence = coach.prompt(test: false, skip: sentence) }
                     .disabled(camera.recording)
                 Spacer()
                 if let last {
@@ -211,11 +216,43 @@ struct RecordView: View {
                 }
             }
             .font(.callout)
-        case .free:
-            Text("תגיד בלי קול משפט מהרשימה, והמודל יכתוב מה הוא חושב שאמרת. שום דבר לא נשמר.")
+        case .test:
+            Text("תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 70)
+        }
+    }
+
+    /// Right or wrong, for the reading on screen; the chart is drawn from these.
+    @ViewBuilder private var judge: some View {
+        if let verdict {
+            HStack {
+                Label(verdict.right ? "סימנת: צדק" : "סימנת: טעה",
+                      systemImage: verdict.right ? "checkmark.circle.fill" : "xmark.circle.fill")
+                    .foregroundStyle(verdict.right ? .green : .red)
+                Spacer()
+                Button("בטל סימון") {
+                    coach.undoJudgment(verdict)
+                    self.verdict = nil
+                }
+            }
+            .font(.callout)
+        } else if coach.model != nil {
+            Text("המודל צדק?").font(.headline)
+            HStack(spacing: 12) {
+                Button { verdict = coach.judge(right: true) } label: {
+                    Label("צדק", systemImage: "checkmark")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent).tint(.green)
+                Button { verdict = coach.judge(right: false) } label: {
+                    Label("טעה", systemImage: "xmark")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent).tint(.red)
+            }
+            .font(.headline)
         }
     }
 
@@ -236,8 +273,9 @@ struct RecordView: View {
         }
         if mode != .train {
             if let m = coach.metrics.last {
+                let v = coach.verdicts(version: m.version)
                 Text("מודל גרסה \(m.version), אומן על \(m.trainCount) הקלטות"
-                     + (m.test?.sentenceAccuracy.map { " · במבחן: \(Int(($0 * 100).rounded()))% משפטים נכונים" } ?? ""))
+                     + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : ""))
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
                 Text("עוד אין מודל. הקלט לפחות \(Coach.minToTrain) משפטים במצב הקלטה, ואז אמן בלשונית אימון. "
@@ -259,7 +297,7 @@ struct RecordView: View {
     }
 
     private var canRecord: Bool {
-        coach.canRecord && camera.state == .running && !(mode == .free && coach.model == nil) && camera.faceOK
+        coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil) && camera.faceOK
     }
 
     /// A tap starts recording and the next tap stops it. A press held while
@@ -325,6 +363,7 @@ struct RecordView: View {
     private func start() {
         armed = false
         reading = nil
+        verdict = nil
         message = ""
         startedAt = Date()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -340,19 +379,18 @@ struct RecordView: View {
             return
         }
         let m = mode
-        let text: String? = m == .free ? nil : sentence
+        let text: String? = m == .test ? nil : sentence
         camera.stopRecording { clip in
             coach.enqueue(clip, text: text) { outcome in
                 guard m == mode else { return }
                 switch outcome {
-                case let .saved(entry, r):
+                case let .saved(entry, _):
                     last = entry
-                    let n = coach.entries.filter { $0.isTest == (m == .test) }.count
-                    message = "נשמרה (\(n) \(m == .test ? "הקלטות מבחן" : "הקלטות אימון"))."
-                    if m == .test { reading = r; readingFor = entry.text }
+                    message = "נשמרה (\(coach.trainEntries.count) הקלטות אימון)."
                 case let .read(r):
                     reading = r
                     readingFor = nil
+                    verdict = nil
                     if r == nil { message = "אין עדיין מודל לקריאה." }
                 case let .failed(t, error):
                     let what = t.map { "\"\($0)\": " } ?? ""
@@ -361,7 +399,7 @@ struct RecordView: View {
                     } else if (error as? Coach.Failure) == .leftOut {
                         message = "ההקלטה נפסלה ולא נשמרה: בחלק גדול ממנה הפה לא נראה טוב. נסה שוב."
                         // The same sentence again.
-                        if let t, m != .free { sentence = t }
+                        if let t, m == .train { sentence = t }
                     } else if (error as? Coach.Failure) == .tooShort || (error as? Encoder.Failure) == .tooShort {
                         message = what + "קצר מדי."
                     } else {
@@ -371,7 +409,7 @@ struct RecordView: View {
             }
         }
         // The next sentence at once; this one is processed in the background.
-        if m != .free { sentence = coach.prompt(test: m == .test, skip: sentence) }
+        if m == .train { sentence = coach.prompt(test: false, skip: sentence) }
     }
 }
 

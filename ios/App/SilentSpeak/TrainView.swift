@@ -1,8 +1,8 @@
 import LipKit
 import SwiftUI
 
-/// Train the personal model on the phone and see how it does on the test
-/// sentences, after each training.
+/// Train the personal model on the phone and see how each version does: by
+/// the person's own verdicts in the test tab, and on the test sentences.
 struct TrainView: View {
     @EnvironmentObject var coach: Coach
     @State private var minutes = 5.0
@@ -14,7 +14,10 @@ struct TrainView: View {
         Form {
             Section("ההקלטות שלך") {
                 LabeledContent("הקלטות אימון", value: "\(coach.trainEntries.count)")
-                LabeledContent("הקלטות מבחן", value: "\(coach.testEntries.count)")
+                LabeledContent("סימונים במבחן", value: "\(coach.judgments.count)")
+                if !coach.testEntries.isEmpty {
+                    LabeledContent("הקלטות של משפטי מבחן", value: "\(coach.testEntries.count)")
+                }
                 LabeledContent("חדשות מאז האימון האחרון", value: "\(coach.newSinceTraining)")
             }
 
@@ -64,7 +67,7 @@ struct TrainView: View {
             } header: {
                 Text("השתפרות")
             } footer: {
-                Text("כל גרסה נבדקת על משפטי המבחן, שהמודל אף פעם לא מתאמן עליהם.")
+                Text("\"הסימון שלך\": כמה פעמים סימנת בלשונית מבחן שהגרסה צדקה. שאר המדדים נמדדים לבד על הקלטות של משפטי מבחן, שהמודל אף פעם לא מתאמן עליהם.")
             }
 
             Section {
@@ -78,18 +81,21 @@ struct TrainView: View {
                         if m.info.keptPrevious == true {
                             Text("החדש לא יצא טוב יותר, אז נשאר המודל הקודם.").font(.footnote).foregroundStyle(.orange)
                         }
-                        if let t = m.test {
-                            Text("מבחן (\(t.n)): משפט נכון \(pct(t.sentenceAccuracy)) · שגיאות מילים \(pct(t.wer)) · אותיות \(pct(t.cer))")
+                        let v = coach.verdicts(version: m.version)
+                        if v.total > 0 {
+                            Text("לפי הסימון שלך: צדק \(v.right) מתוך \(v.total) (\(pct(Double(v.right) / Double(v.total))))")
                                 .font(.callout)
-                        } else {
-                            Text("אין עדיין הקלטות מבחן: הקלט כמה בלשונית מבחן.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if let t = m.test {
+                            Text("משפטי מבחן (\(t.n)): משפט נכון \(pct(t.sentenceAccuracy)) · שגיאות מילים \(pct(t.wer)) · אותיות \(pct(t.cer))")
+                                .font(.callout)
                         }
                     }
                 }
             } header: {
                 Text("תוצאות")
             } footer: {
-                Text("המבחן נעשה רק על משפטים שהמודל לא התאמן עליהם. \"משפט נכון\" הוא כמה פעמים המשפט הקרוב ביותר היה הנכון.")
+                Text("משפטי המבחן הם משפטים שהמודל לא התאמן עליהם. \"משפט נכון\" הוא כמה פעמים המשפט הקרוב ביותר היה הנכון.")
             }
 
             if !coach.oldEntries.isEmpty {

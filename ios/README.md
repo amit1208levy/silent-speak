@@ -6,7 +6,9 @@ Nothing is sent anywhere.
 
 Status: **build 3.** Record Hebrew sentences with the front camera (tap to
 start and tap again to stop; the clips are processed in the background), train the personal model
-on the phone, and test it on sentences it never trained on.
+on the phone, and test it: in the Test tab the person says whatever they
+choose, sees what the model read, and marks it right or wrong (only that
+verdict is kept, `judgments.json`, not the clip).
 
 Training continues from the current model by default (a gentler, shorter
 schedule), and the new model replaces the old one only if it does better on
@@ -17,7 +19,8 @@ Lock Screen); an iPhone may not use the GPU in the background, so the rest of
 it runs on the CPU, more slowly. The build 1 feasibility test on bundled GRID
 recordings has been removed.
 
-The Training tab charts each version's score on the test sentences. Each
+The Training tab charts, for each version, how often the person marked it
+right. It also charts each version's score on the test sentences. Each
 version's model is kept (the last 20, about 9 MB each) and all of them are
 scored again on the same, current test recordings whenever those change, so
 the versions are compared fairly.
