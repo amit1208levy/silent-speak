@@ -67,6 +67,9 @@ final class Coach: ObservableObject {
     private let away = Flag()
     /// Keeps training going when the app goes to the background (iOS 26).
     private var background: AnyObject?
+    /// iOS refused GPU work in the background; the GPU's kept error is
+    /// cleared when the app is next in front.
+    private var gpuNeedsClearing = false
     /// False when iOS would not let the current training go on in the background.
     @Published private(set) var canFinishInBackground = true
 
@@ -282,6 +285,12 @@ final class Coach: ObservableObject {
         away.set(!active)
         // Every piece of MLX work checks this just before it starts.
         Compute.inBackground = !active
+        // Back in front after iOS refused GPU work: MLX still holds that
+        // error for the GPU and would throw it at the next reading.
+        if active, gpuNeedsClearing {
+            gpuNeedsClearing = false
+            Compute.clearStaleErrors(gpu: true)
+        }
         guard training, background else { return }
         if #available(iOS 26.0, *), let bg = self.background as? BackgroundTraining, bg.running {
             Diagnostics.stage("ממשיך ברקע על המעבד")
@@ -381,7 +390,14 @@ final class Coach: ObservableObject {
             // all on the CPU, in the same background task.
             if result == nil, let e = mlxError.value, Compute.isBackgroundRefusal(e) {
                 Diagnostics.stage("חוזר על האימון על המעבד")
-                Task { @MainActor in self?.status = "ממשיך על המעבד…"; self?.progress = 0 }
+                Task { @MainActor in
+                    self?.status = "ממשיך על המעבד…"
+                    self?.progress = 0
+                    self?.gpuNeedsClearing = true
+                }
+                // MLX keeps the refusal in its streams and would throw it again
+                // at the first step of the retry: throw it away first.
+                Compute.clearStaleErrors(gpu: false)
                 flag.set(false)
                 mlxError = Diagnostics.Message()
                 let again = mlxError
@@ -396,6 +412,10 @@ final class Coach: ObservableObject {
                 guard let self else { return }
                 UIApplication.shared.isIdleTimerDisabled = false
                 self.training = false
+                if self.gpuNeedsClearing, !self.away.isSet {
+                    self.gpuNeedsClearing = false
+                    Compute.clearStaleErrors(gpu: true)
+                }
                 self.background = nil
                 if let result {
                     self.model = result.0
