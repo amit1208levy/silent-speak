@@ -210,6 +210,44 @@ final class Coach: ObservableObject {
         }
     }
 
+    /// A clip made aloud: cropped and encoded (in order with the queue), but
+    /// not saved; it is saved with save(text:features:) once the text is right.
+    func prepare(_ clip: Camera.Clip) async throws -> Features {
+        pending += 1
+        let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
+        let previous = tail
+        let job = Task { @MainActor () throws -> Features in
+            await previous?.value
+            defer { self.pending -= 1 }
+            let c = try await crops.value
+            let encoder = try await self.loadEncoder()
+            return try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
+        }
+        tail = Task { _ = try? await job.value }
+        return try await job.value
+    }
+
+    /// Saves a clip made aloud, with the text as corrected.
+    func save(text: String, features: Features) throws -> Entry {
+        _ = try add(text: text, features: features)
+        guard let entry = entries.last else { throw Failure.noEncoder }
+        return entry
+    }
+
+    /// Why a text cannot be saved as it is: the model learns Hebrew letters
+    /// (numbers written in words). nil when it can.
+    static func textProblem(_ text: String) -> String? {
+        let t = TextNorm.normalize(text)
+        if t.isEmpty { return "אין טקסט." }
+        if t.unicodeScalars.contains(where: { ("0"..."9").contains($0) }) {
+            return "יש מספרים: כתוב אותם במילים, כמו שאמרת אותם."
+        }
+        if t.unicodeScalars.contains(where: { $0 != " " && !(0x05D0...0x05EA).contains($0.value) }) {
+            return "יש אותיות שאינן בעברית: כתוב הכל בעברית."
+        }
+        return nil
+    }
+
     nonisolated static func crops(_ clip: Camera.Clip) throws -> [[UInt8]] {
         let found = clip.points.filter { $0 != nil }.count
         guard found >= 2 else { throw Failure.noFace }

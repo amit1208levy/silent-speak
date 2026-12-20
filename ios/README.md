@@ -10,6 +10,15 @@ on the phone, and test it: in the Test tab the person says whatever they
 choose, sees what the model read, and marks it right or wrong (only that
 verdict is kept, `judgments.json`, not the clip).
 
+The Aloud mode ("בקול") records any sentence the person chooses, said aloud:
+the microphone is on in this mode only, the phone transcribes the sound with
+ivrit.ai's Hebrew Whisper (large-v3-turbo, Apache-2.0) through WhisperKit,
+the person corrects the text on a sheet, and the clip is saved for training
+with it. The sound is never written anywhere and never leaves the phone; the
+model is in the app (nothing is downloaded). Numbers are written in words,
+and only Hebrew letters are accepted, so that the personal model's letters
+stay the same.
+
 Training continues from the current model by default (a gentler, shorter
 schedule), and the new model replaces the old one only if it does better on
 the held-back recordings; "start from scratch" trains a new one. On iOS 26 a
@@ -42,6 +51,7 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | `LipKit/Sources/lipbench` | Learning curve on saved features, to compare with `grid_curve` numbers in Python. |
 | `App/` | The SwiftUI app. `project.yml` generates the Xcode project (XcodeGen). |
 | `scripts/testflight.sh` | Signs the app and uploads it to TestFlight (run by CI). |
+| `tools/quantize_whisper.py`, `tools/requirements-whisper.txt` | The Hebrew transcriber: converted by CI on macOS (whisperkittools, pinned), its weights stored in 8 bits, about 0.8 GB in the app. |
 | `tools/convert_encoder.py` | Converts the visual encoder to Core ML (run by CI; about 1 GB of weights, non-commercial licence). |
 
 ## Building without a Mac

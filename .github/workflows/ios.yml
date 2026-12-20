@@ -82,12 +82,68 @@ jobs:
           pip install -q -r ios/tools/requirements-convert.txt
           python ios/tools/convert_encoder.py build/encoder
 
+  # Hebrew speech to text, for recordings made aloud: ivrit.ai's Hebrew
+  # Whisper (large-v3-turbo, Apache-2.0), converted to Core ML for WhisperKit
+  # with Argmax's own tools, both pinned. The conversion checks the Core ML
+  # models against PyTorch, which needs macOS; it is done once and kept in
+  # the cache until a pin changes.
+  whisper:
+    runs-on: macos-15
+    timeout-minutes: 150
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    env:
+      MODEL: ivrit-ai/whisper-large-v3-turbo
+      MODEL_REVISION: f33172a8c3c6efbc040a7200e00835257cac0447
+      TOOLS_COMMIT: 84f77a83c8f530022ae55fbb1a64b3351ef63c7a
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "key=whisper-${MODEL_REVISION}-${TOOLS_COMMIT}-${{ hashFiles('ios/tools/requirements-whisper.txt', 'ios/tools/quantize_whisper.py', 'ios/tools/convert_whisper.py') }}" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/Whisper
+          key: ${{ steps.key.outputs.key }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Convert
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone -q https://github.com/argmaxinc/whisperkittools "$RUNNER_TEMP/wkt"
+          git -C "$RUNNER_TEMP/wkt" checkout -q "$TOOLS_COMMIT"
+          pip install -q -r ios/tools/requirements-whisper.txt
+          pip install -q --no-deps -e "$RUNNER_TEMP/wkt"
+          python -c "import os; from huggingface_hub import snapshot_download as d; d(os.environ['MODEL'], revision=os.environ['MODEL_REVISION'], local_dir=os.path.join(os.environ['RUNNER_TEMP'], 'src'))"
+          # Keeps the parts as .mlpackage (whisperkittools would compile and delete them).
+          python ios/tools/convert_whisper.py --model-version "$RUNNER_TEMP/src" --output-dir "$RUNNER_TEMP/out"
+          mkdir -p build/Whisper
+          for m in MelSpectrogram AudioEncoder TextDecoder; do
+            pkg="$(find "$RUNNER_TEMP/out" -maxdepth 3 -name "$m.mlpackage" | head -1)"
+            test -n "$pkg" || { echo "::error::$m.mlpackage was not made"; exit 1; }
+            # The two big parts in 8 bits: half the size in the app.
+            if [ "$m" != MelSpectrogram ]; then
+              python ios/tools/quantize_whisper.py "$pkg" "$RUNNER_TEMP/$m.mlpackage"
+              pkg="$RUNNER_TEMP/$m.mlpackage"
+            fi
+            xcrun coremlcompiler compile "$pkg" build/Whisper/
+          done
+          # The tokenizer and settings, so that nothing is downloaded on the phone.
+          for f in tokenizer.json tokenizer_config.json vocab.json merges.txt added_tokens.json \
+                   special_tokens_map.json normalizer.json config.json generation_config.json; do
+            cp "$RUNNER_TEMP/src/$f" build/Whisper/
+          done
+          du -sh build/Whisper/*
+
   # The iPhone app. On pull requests it is built without signing; on main
   # (or when started by hand) it is signed and uploaded to TestFlight.
   # Does not wait for the LipKit tests (about 10 minutes): they run alongside,
   # and a pull request is merged only once both are green.
   app:
-    needs: [encoder]
+    needs: [encoder, whisper]
     # Apple requires the iOS 27 SDK (Xcode 27) for uploads from April 2027.
     runs-on: xcode-27
     timeout-minutes: 60
@@ -126,6 +182,15 @@ jobs:
         run: |
           mkdir -p ios/App/SilentSpeak/Resources
           cp -R build/encoder/LipEncoder.mlpackage ios/App/SilentSpeak/Resources/
+      - name: Restore the Hebrew transcriber
+        uses: actions/cache/restore@v4
+        with:
+          path: build/Whisper
+          key: ${{ needs.whisper.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Put the transcriber in the app
+        # Copied as a folder, already compiled: WhisperKit loads it as it is.
+        run: cp -R build/Whisper ios/App/Whisper
       - name: Generate the Xcode project
         working-directory: ios/App
         env:

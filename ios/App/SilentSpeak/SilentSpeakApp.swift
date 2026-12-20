@@ -5,6 +5,7 @@ import UIKit
 struct SilentSpeakApp: App {
     @StateObject private var coach = Coach()
     @StateObject private var camera = Camera()
+    @StateObject private var transcriber = Transcriber()
     @Environment(\.scenePhase) private var phase
     @State private var problem = Diagnostics.problem()
 
@@ -17,6 +18,7 @@ struct SilentSpeakApp: App {
             Tabs()
             .environmentObject(coach)
             .environmentObject(camera)
+            .environmentObject(transcriber)
             .environment(\.layoutDirection, .rightToLeft)
             .environment(\.locale, Locale(identifier: "he"))
             .onChange(of: phase) { _, p in

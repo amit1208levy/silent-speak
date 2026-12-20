@@ -2,8 +2,11 @@ import LipKit
 import SwiftUI
 import UIKit
 
-/// The one camera screen. Two modes:
+/// The one camera screen. Three modes:
 /// - Recording: a training sentence to say; saved for training.
+/// - Aloud: say anything, aloud; the phone transcribes it (Hebrew Whisper,
+///   on the phone), you correct the text, and the clip is saved for training
+///   with it. The sound is not kept.
 /// - Test: say whatever you choose; the screen shows what the model read and
 ///   you mark it right or wrong. Only that verdict is kept (the chart of
 ///   progress is drawn from it); the clip is not.
@@ -12,12 +15,13 @@ import UIKit
 /// appears at once and the clip is processed in the background.
 struct RecordView: View {
     enum Mode: String, CaseIterable, Identifiable {
-        case train = "הקלטה", test = "מבחן"
+        case train = "הקלטה", voice = "בקול", test = "מבחן"
         var id: Self { self }
     }
 
     @EnvironmentObject var coach: Coach
     @EnvironmentObject var camera: Camera
+    @EnvironmentObject var transcriber: Transcriber
     /// Shows the mouth crop the reading model sees, to check it is centred and steady.
     @AppStorage("showMouth") private var showMouth = false
     /// Tapping the mouth view switches it to the whole frame with the points.
@@ -40,6 +44,8 @@ struct RecordView: View {
     @State private var readingFor: String?
     /// The verdict given on the reading on screen (test mode), if any.
     @State private var verdict: Coach.Judgment?
+    /// A clip made aloud, waiting for its text to be checked.
+    @State private var draft: VoiceDraft?
 
     var body: some View {
         ScrollView {
@@ -78,8 +84,9 @@ struct RecordView: View {
                     .padding(10)
                 }
                 .overlay {
-                    if camera.state == .denied {
-                        Text("אין גישה למצלמה. אפשר לתת אותה בהגדרות ← Silent Speak.")
+                    if camera.state == .denied || (mode == .voice && camera.mic == .denied) {
+                        Text(camera.state == .denied ? "אין גישה למצלמה. אפשר לתת אותה בהגדרות ← Silent Speak."
+                             : "אין גישה למיקרופון. אפשר לתת אותה בהגדרות ← Silent Speak.")
                             .multilineTextAlignment(.center).padding()
                             .background(.background, in: RoundedRectangle(cornerRadius: 12))
                     }
@@ -111,8 +118,18 @@ struct RecordView: View {
         .onChange(of: canRecord) { _, can in
             if can, armed, !camera.recording { start() }
         }
-        .onDisappear { armed = false }
+        .onDisappear {
+            armed = false
+            camera.disableAudio()
+        }
+        .sheet(item: $draft) { d in
+            VoiceSheet(draft: d, save: { saveDraft(d) }, discard: {
+                draft = nil
+                message = "ההקלטה נמחקה."
+            })
+        }
         .onAppear {
+            if mode == .voice { voiceOn() }
             camera.showMouth = showMouth
             camera.showPoints = showPoints
             if sentence.isEmpty, mode == .train { sentence = coach.prompt(test: false) }
@@ -126,6 +143,7 @@ struct RecordView: View {
             last = nil
             verdict = nil
             sentence = m == .train ? coach.prompt(test: false) : ""
+            if m == .voice { voiceOn() } else { camera.disableAudio() }
         }
     }
 
@@ -216,6 +234,33 @@ struct RecordView: View {
                 }
             }
             .font(.callout)
+        case .voice:
+            Text("תגיד בקול מה שאתה רוצה, משפט קצר, ותזיז את השפתיים כרגיל. הטלפון יתמלל אותו, אתה תתקן אם צריך, וההקלטה תישמר לאימון עם הטקסט. הקול עצמו לא נשמר ולא יוצא מהטלפון.")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(minHeight: 70)
+            if !Transcriber.isBundled {
+                Text("בגרסה הזו אין מודל תמלול: תכתוב בעצמך מה אמרת.")
+                    .font(.footnote).foregroundStyle(.orange)
+            } else if transcriber.state == .loading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת כמה דקות.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } else if transcriber.state == .failed {
+                Button("לא הצלחתי לטעון את מודל התמלול. לנסות שוב") { Task { try? await transcriber.load() } }
+                    .font(.footnote)
+            }
+            if let last {
+                Button("מחק את האחרונה", role: .destructive) {
+                    coach.delete(last)
+                    self.last = nil
+                    message = "נמחקה: \(last.text)"
+                }
+                .font(.callout)
+                .disabled(camera.recording)
+            }
         case .test:
             Text("תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
                 .font(.subheadline).foregroundStyle(.secondary)
@@ -271,7 +316,7 @@ struct RecordView: View {
             Text(Encoder.isBundled ? "אין גישה לאחסון בטלפון." : "בגרסה הזו אין מודל קריאה.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        if mode != .train {
+        if mode == .test {
             if let m = coach.metrics.last {
                 let v = coach.verdicts(version: m.version)
                 Text("מודל גרסה \(m.version), אומן על \(m.trainCount) הקלטות"
@@ -297,7 +342,14 @@ struct RecordView: View {
     }
 
     private var canRecord: Bool {
-        coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil) && camera.faceOK
+        coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil)
+            && !(mode == .voice && camera.mic != .on) && draft == nil && camera.faceOK
+    }
+
+    /// The aloud mode: the microphone on, and the transcriber loading meanwhile.
+    private func voiceOn() {
+        camera.enableAudio()
+        if Transcriber.isBundled { Task { try? await transcriber.load() } }
     }
 
     /// A tap starts recording and the next tap stops it. A press held while
@@ -379,6 +431,10 @@ struct RecordView: View {
             return
         }
         let m = mode
+        if m == .voice {
+            camera.stopRecording { clip in transcribe(clip) }
+            return
+        }
         let text: String? = m == .test ? nil : sentence
         camera.stopRecording { clip in
             coach.enqueue(clip, text: text) { outcome in
@@ -393,23 +449,154 @@ struct RecordView: View {
                     verdict = nil
                     if r == nil { message = "אין עדיין מודל לקריאה." }
                 case let .failed(t, error):
-                    let what = t.map { "\"\($0)\": " } ?? ""
-                    if (error as? Coach.Failure) == .noFace {
-                        message = what + "לא נמצאו פנים בהקלטה. נסה שוב מול המצלמה."
-                    } else if (error as? Coach.Failure) == .leftOut {
-                        message = "ההקלטה נפסלה ולא נשמרה: בחלק גדול ממנה הפה לא נראה טוב. נסה שוב."
-                        // The same sentence again.
-                        if let t, m == .train { sentence = t }
-                    } else if (error as? Coach.Failure) == .tooShort || (error as? Encoder.Failure) == .tooShort {
-                        message = what + "קצר מדי."
-                    } else {
-                        message = what + "ההקלטה לא נשמרה."
-                    }
+                    message = Self.failure(error, text: t)
+                    // The same sentence again.
+                    if (error as? Coach.Failure) == .leftOut, let t, m == .train { sentence = t }
                 }
             }
         }
         // The next sentence at once; this one is processed in the background.
         if m == .train { sentence = coach.prompt(test: false, skip: sentence) }
+    }
+}
+
+extension RecordView {
+    /// Why a clip was not saved, for the person.
+    static func failure(_ error: Error, text: String?) -> String {
+        let what = text.map { "\"\($0)\": " } ?? ""
+        if (error as? Coach.Failure) == .noFace {
+            return what + "לא נמצאו פנים בהקלטה. נסה שוב מול המצלמה."
+        } else if (error as? Coach.Failure) == .leftOut {
+            return "ההקלטה נפסלה ולא נשמרה: בחלק גדול ממנה הפה לא נראה טוב. נסה שוב."
+        } else if (error as? Coach.Failure) == .tooShort || (error as? Encoder.Failure) == .tooShort {
+            return what + "קצר מדי."
+        }
+        return what + "ההקלטה לא נשמרה."
+    }
+
+    /// A clip made aloud: the video is prepared and the sound transcribed at
+    /// the same time, and the sheet shows the text to check.
+    func transcribe(_ clip: Camera.Clip) {
+        let d = VoiceDraft()
+        draft = d
+        let sound = clip.audio
+        Task {
+            do {
+                d.features = try await coach.prepare(clip)
+            } catch {
+                // Nothing to save: say why, and close the sheet.
+                guard draft === d else { return }
+                draft = nil
+                message = Self.failure(error, text: nil)
+            }
+        }
+        Task {
+            defer { d.transcribing = false }
+            guard Transcriber.isBundled else {
+                d.note = "אין בגרסה הזו מודל תמלול: כתוב מה אמרת."
+                return
+            }
+            // Under a quarter of a second of sound, or near silence.
+            let loud = sound.isEmpty ? 0 : sqrt(sound.reduce(0) { $0 + $1 * $1 } / Float(sound.count))
+            guard sound.count >= Int(AudioTap.rate / 4), loud > 0.003 else {
+                d.note = "לא שמעתי קול. כתוב מה אמרת, או מחק ונסה שוב בקול."
+                return
+            }
+            do {
+                d.text = try await transcriber.transcribe(sound)
+                if d.text.isEmpty { d.note = "לא זיהיתי מילים. כתוב מה אמרת." }
+            } catch {
+                d.note = "התמלול לא הצליח. כתוב מה אמרת."
+            }
+        }
+    }
+
+    func saveDraft(_ d: VoiceDraft) {
+        let text = d.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let f = d.features, Coach.textProblem(text) == nil else { return }
+        draft = nil
+        do {
+            last = try coach.save(text: text, features: f)
+            message = "נשמרה: \(text) (\(coach.trainEntries.count) הקלטות אימון)."
+        } catch {
+            message = "ההקלטה לא נשמרה."
+        }
+    }
+}
+
+/// A clip made aloud, until it is saved or thrown away.
+@MainActor
+final class VoiceDraft: ObservableObject, Identifiable {
+    @Published var text = ""
+    @Published var transcribing = true
+    /// Something to tell about the transcription (no sound, failed).
+    @Published var note: String?
+    /// The clip, ready to save (nil while it is being prepared).
+    @Published var features: Features?
+}
+
+/// The text of a clip made aloud, to correct before it is saved: the model
+/// learns exactly this text for these lip movements.
+struct VoiceSheet: View {
+    @ObservedObject var draft: VoiceDraft
+    let save: () -> Void
+    let discard: () -> Void
+    @EnvironmentObject var transcriber: Transcriber
+
+    private var problem: String? {
+        draft.transcribing ? nil : Coach.textProblem(draft.text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if draft.transcribing {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(transcriber.state == .loading
+                                 ? "טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת כמה דקות."
+                                 : "מתמלל…")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    TextField("מה אמרת", text: $draft.text, axis: .vertical)
+                        .font(.title3)
+                        .lineLimit(1...5)
+                        .disabled(draft.transcribing)
+                } header: {
+                    Text("מה אמרת")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let note = draft.note { Text(note).foregroundStyle(.orange) }
+                        if let problem, !draft.text.isEmpty { Text(problem).foregroundStyle(.orange) }
+                        Text("תקן כל מילה שלא נכונה: המודל ילמד את הטקסט הזה בדיוק. מספרים כתוב במילים.")
+                    }
+                }
+                if draft.features == nil {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("מכין את הווידאו…").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("בדוק לפני שמירה")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("מחק", role: .destructive, action: discard)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("שמור", action: save)
+                        .bold()
+                        .disabled(draft.transcribing || draft.features == nil || problem != nil)
+                }
+            }
+        }
+        .interactiveDismissDisabled()
+        .presentationDetents([.medium, .large])
     }
 }
 
