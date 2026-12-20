@@ -125,6 +125,7 @@ public enum Trainer {
         let width = train[0].features.width
         let head = Head(outputs: vocab.count + 1, inputSize: width, hiddenSize: hiddenSize)
         let model = PersonalModel(vocab: vocab, head: head)
+        model.lengthPrior = model.lengthPrior(of: (train + dev).map { ($0.text, $0.features.frames) })
         let base = previous.flatMap { p -> PersonalModel? in
             p.vocab == vocab && p.head.inputSize == width && p.head.hiddenSize == hiddenSize ? p : nil
         }

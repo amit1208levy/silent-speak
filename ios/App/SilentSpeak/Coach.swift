@@ -412,6 +412,10 @@ final class Coach: ObservableObject {
                     model = current
                     info.keptPrevious = true
                 }
+                // A model from before the pace was kept learns it now.
+                if model.lengthPrior == nil {
+                    model.lengthPrior = model.lengthPrior(of: train.map { ($0.text, $0.frames) })
+                }
                 // Kept the previous model: it keeps its version number.
                 model.version = info.keptPrevious == true ? (current?.version ?? version) : version
                 let m = here {
@@ -485,8 +489,11 @@ final class Coach: ObservableObject {
     nonisolated static func versionFile(_ version: Int) -> String { "model-v\(version).safetensors" }
 
     /// Names a set of test recordings: it changes when one is added or deleted.
+    /// The scoring rule's name is part of it, so that a change of rule
+    /// scores every version again (pace: reading sets aside sentences too
+    /// short or too long for the clip).
     nonisolated static func testSet(_ tests: [Entry]) -> String {
-        "\(tests.count)-\(tests.last?.id ?? "")"
+        "\(tests.count)-\(tests.last?.id ?? "")-pace"
     }
 
     /// True while older versions are being scored on the current test recordings.
@@ -500,6 +507,7 @@ final class Coach: ObservableObject {
         guard let vault, !training, !testEntries.isEmpty, !metrics.isEmpty else { return }
         if rescoring { rescoreAgain = true; return }
         let tests = testEntries, cands = candidates, away = away, current = model
+        let pace = trainEntries.map { ($0.text, $0.frames) }
         let set = Coach.testSet(tests)
         let todo = metrics.indices.filter { metrics[$0].testSet != set }.map { ($0, metrics[$0].version) }
         guard !todo.isEmpty else { return }
@@ -513,6 +521,7 @@ final class Coach: ObservableObject {
                     ?? (current?.version == version ? current : nil)
                     ?? ((try? vault.read(Coach.versionFile(version))) ?? nil).flatMap { try? PersonalModel.from(data: $0) }
                 guard let m else { continue }
+                if m.lengthPrior == nil { m.lengthPrior = m.lengthPrior(of: pace) }
                 models[version] = m
                 let e = away.isSet ? Device.withDefaultDevice(.cpu) { m.evaluate(samples, candidates: cands) }
                                    : m.evaluate(samples, candidates: cands)
@@ -560,6 +569,10 @@ final class Coach: ObservableObject {
         }
         if let d = try? vault.read("model.safetensors") {
             model = try? PersonalModel.from(data: d)
+            // Saved before the pace was kept with the model.
+            if let m = model, m.lengthPrior == nil {
+                m.lengthPrior = m.lengthPrior(of: trainEntries.map { ($0.text, $0.frames) })
+            }
         }
     }
 
