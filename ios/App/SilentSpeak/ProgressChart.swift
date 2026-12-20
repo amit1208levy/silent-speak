@@ -2,20 +2,23 @@ import Charts
 import LipKit
 import SwiftUI
 
-/// How each version of the model did on the test sentences (which it never
-/// trains on), so the person can see whether training really helps. Every
-/// version whose model is kept is scored on the same, current test
-/// recordings; older ones keep the score they had, and are marked.
+/// How each version of the model did, so the person can see whether training
+/// really helps. The first measure is the person's own: in the test tab they
+/// say whatever they choose and mark each reading right or wrong. The others
+/// are measured automatically on the test sentences (which the model never
+/// trains on): every version whose model is kept is scored on the same,
+/// current test recordings; older ones keep the score they had, and are marked.
 struct ProgressChart: View {
     @EnvironmentObject var coach: Coach
-    @State private var measure = Measure.sentence
+    @State private var measure = Measure.judged
 
     enum Measure: String, CaseIterable, Identifiable {
-        case sentence = "משפט נכון", words = "שגיאות מילים", letters = "שגיאות אותיות"
+        case judged = "הסימון שלך", sentence = "משפט נכון", words = "שגיאות מילים", letters = "שגיאות אותיות"
         var id: Self { self }
-        var higherIsBetter: Bool { self == .sentence }
+        var higherIsBetter: Bool { self == .judged || self == .sentence }
         func value(_ e: Evaluation) -> Double? {
             switch self {
+            case .judged: return nil
             case .sentence: return e.sentenceAccuracy
             case .words: return e.wer
             case .letters: return e.cer
@@ -33,6 +36,14 @@ struct ProgressChart: View {
 
     /// One point per version (a training that kept the old model repeats it).
     var points: [Point] {
+        if measure == .judged {
+            return Dictionary(grouping: coach.judgments, by: \.version)
+                .map { v, js in
+                    Point(version: v, value: Double(js.filter(\.right).count) / Double(js.count) * 100,
+                          n: js.count, current: true)
+                }
+                .sorted { $0.version < $1.version }
+        }
         let set = Coach.testSet(coach.testEntries)
         var byVersion: [Int: Point] = [:]
         for m in coach.metrics {
@@ -50,9 +61,12 @@ struct ProgressChart: View {
             }
             .pickerStyle(.segmented)
 
-            if points.count < 2 {
+            if measure == .judged, points.isEmpty {
+                Text("בלשונית מבחן תגיד מה שאתה רוצה ותסמן אם המודל צדק או טעה. כאן תראה כמה פעמים כל גרסה צדקה.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if measure != .judged, points.count < 2 {
                 Text(coach.testEntries.isEmpty
-                     ? "הקלט כמה משפטים בלשונית מבחן: הגרף מראה איך כל גרסה מצליחה בהם."
+                     ? "אין הקלטות של משפטי מבחן, אז אין מדידה אוטומטית. הסימון שלך בלשונית מבחן הוא המדד."
                      : "הגרף יופיע אחרי שתי גרסאות עם ציון מבחן.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
@@ -62,7 +76,8 @@ struct ProgressChart: View {
                     PointMark(x: .value("גרסה", p.version), y: .value(measure.rawValue, p.value))
                         .foregroundStyle(p.current ? .blue : .gray)
                         .annotation(position: .top, spacing: 4) {
-                            Text("\(Int(p.value.rounded()))%").font(.caption2).foregroundStyle(.secondary)
+                            Text(measure == .judged ? "\(Int(p.value.rounded()))% · \(p.n)" : "\(Int(p.value.rounded()))%")
+                                .font(.caption2).foregroundStyle(.secondary)
                         }
                 }
                 .chartXAxis {
@@ -85,16 +100,19 @@ struct ProgressChart: View {
 
                 Text(measure.higherIsBetter ? "למעלה זה טוב." : "למטה זה טוב.")
                     .font(.footnote).foregroundStyle(.secondary)
-                if points.contains(where: { !$0.current }) {
+                if measure == .judged {
+                    Text("כל נקודה: כמה פעמים סימנת שהגרסה צדקה, ומתוך כמה סימונים. עם 20 סימונים ומעלה לגרסה המספר אמין יותר.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if points.contains(where: { !$0.current }) {
                     Text("נקודה אפורה: גרסה ישנה שנמדדה על פחות הקלטות מבחן, כי המודל שלה לא נשמר.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                if coach.testEntries.count < 20 {
+                if measure != .judged, coach.testEntries.count < 20 {
                     Text("יש \(coach.testEntries.count) הקלטות מבחן: עם 20 ומעלה הגרף אמין יותר.")
                         .font(.footnote).foregroundStyle(.orange)
                 }
             }
-            if coach.rescoring {
+            if measure != .judged, coach.rescoring {
                 ProgressView("בודק את כל הגרסאות על הקלטות המבחן…").font(.footnote)
             }
         }
