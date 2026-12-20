@@ -19,6 +19,8 @@ struct TrainView: View {
                     LabeledContent("הקלטות של משפטי מבחן", value: "\(coach.testEntries.count)")
                 }
                 LabeledContent("חדשות מאז האימון האחרון", value: "\(coach.newSinceTraining)")
+                let pairs = coach.pairCoverage
+                LabeledContent("צירופי אותיות שהוקלטו", value: "\(pairs.covered) מתוך \(pairs.total)")
             }
 
             Section {

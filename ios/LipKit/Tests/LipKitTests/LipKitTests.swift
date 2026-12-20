@@ -333,3 +333,28 @@ private final class Counter: @unchecked Sendable {
         #expect(zip(back.features.values, values).allSatisfy { abs($0 - $1) < 1e-2 })
     }
 }
+
+@Suite struct CoverageTests {
+    @Test func pairsIncludeWordEdgesAndFinalsAsLetters() {
+        #expect(Coverage.pairs("אם") == [" א", "אמ", "מ "])
+        #expect(Coverage.pairs("שָׁלוֹם, דן") == [" ש", "של", "לו", "ומ", "מ ", " ד", "דנ", "נ "])
+        #expect(Coverage.pairs("") == [])
+    }
+
+    @Test func picksTheSentenceWithNewPairs() {
+        let cov = Coverage(texts: ["אבא בא", "אבא בא הביתה"])
+        // Every pair of the first is recorded already; the second is all new.
+        #expect(cov.value("אבא בא") < cov.value("גדי רץ"))
+        var rng = SeededRandom(seed: 1)
+        #expect(cov.pick(["אבא בא", "גדי רץ"], recorded: [:], best: 1, using: &rng) == "גדי רץ")
+    }
+
+    @Test func recordsEverySentenceOnceFirst() {
+        let cov = Coverage(texts: ["אבא בא"])
+        var rng = SeededRandom(seed: 1)
+        // The new-pairs sentence was recorded already; the other was not.
+        let pick = cov.pick(["אבא בא", "גדי רץ"], recorded: ["גדי רץ": 1], best: 1, using: &rng)
+        #expect(pick == "אבא בא")
+        #expect(cov.pick([], recorded: [:], using: &rng) == nil)
+    }
+}

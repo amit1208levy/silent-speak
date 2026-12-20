@@ -106,13 +106,23 @@ final class Coach: ObservableObject {
 
     // MARK: prompts
 
-    /// The least-recorded sentence of the right kind, at random among equals.
+    /// The next sentence to record: one of the least-recorded of the right
+    /// kind; for training, of those the one that adds the most letter pairs
+    /// the recordings do not show yet (see Coverage).
     func prompt(test: Bool, skip: String = "") -> String {
         let pool = (test ? bank.test : bank.train).filter { $0 != skip }
         var counts: [String: Int] = [:]
         for e in entries where e.isTest == test { counts[e.text, default: 0] += 1 }
-        let low = pool.map { counts[$0] ?? 0 }.min() ?? 0
-        return pool.filter { (counts[$0] ?? 0) == low }.randomElement() ?? ""
+        var rng = SystemRandomNumberGenerator()
+        let coverage = test ? Coverage() : Coverage(texts: trainEntries.map(\.text))
+        return coverage.pick(pool, recorded: counts, best: test ? pool.count : 5, using: &rng) ?? ""
+    }
+
+    /// Letter pairs in the training sentences: how many the training
+    /// recordings show, out of all.
+    var pairCoverage: (covered: Int, total: Int) {
+        let all = Set(bank.train.flatMap(Coverage.pairs))
+        return (Coverage(texts: trainEntries.map(\.text)).covered(all), all.count)
     }
 
     /// What reading chooses from: the bank and the user's own training
