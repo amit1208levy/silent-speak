@@ -31,6 +31,15 @@ final class Coach: ObservableObject {
         var testSet: String? = nil
     }
 
+    /// The person's own verdict on one reading in the test tab: they said
+    /// whatever they chose, saw what the model read, and marked it right or
+    /// wrong. Only the verdict and the model's version are kept, not the clip.
+    struct Judgment: Codable, Equatable {
+        let date: Date
+        let version: Int
+        let right: Bool
+    }
+
     struct Reading: Equatable {
         let text: String
         let closest: [Ranked]
@@ -50,6 +59,7 @@ final class Coach: ObservableObject {
     let bank: SentenceBank
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var metrics: [Metrics] = []
+    @Published private(set) var judgments: [Judgment] = []
     @Published private(set) var model: PersonalModel?
     @Published private(set) var training = false
     @Published private(set) var progress = 0.0
@@ -230,6 +240,31 @@ final class Coach: ObservableObject {
         away.isSet ? Device.withDefaultDevice(.cpu, body) : body()
     }
 
+    // MARK: the person's verdicts
+
+    /// Keeps the person's verdict on what the current model just read.
+    @discardableResult
+    func judge(right: Bool) -> Judgment? {
+        guard let model else { return nil }
+        let j = Judgment(date: Date(), version: model.version, right: right)
+        judgments.append(j)
+        try? saveJudgments()
+        return j
+    }
+
+    /// Takes back the last verdict (a wrong tap).
+    func undoJudgment(_ j: Judgment) {
+        guard let i = judgments.lastIndex(of: j) else { return }
+        judgments.remove(at: i)
+        try? saveJudgments()
+    }
+
+    /// Right and total verdicts for one version of the model.
+    func verdicts(version: Int) -> (right: Int, total: Int) {
+        let js = judgments.filter { $0.version == version }
+        return (js.filter(\.right).count, js.count)
+    }
+
     func delete(_ entry: Entry) {
         try? vault?.delete("\(entry.id).rec")
         entries.removeAll { $0.id == entry.id }
@@ -269,6 +304,7 @@ final class Coach: ObservableObject {
         try? vault?.eraseAll()
         entries = []
         metrics = []
+        judgments = []
         model = nil
         vault = try? Vault()
         storageFailed = vault == nil
@@ -509,6 +545,9 @@ final class Coach: ObservableObject {
         if let d = try? vault.read("metrics.json"), let m = try? JSONDecoder().decode([Metrics].self, from: d) {
             metrics = m
         }
+        if let d = try? vault.read("judgments.json"), let j = try? JSONDecoder().decode([Judgment].self, from: d) {
+            judgments = j
+        }
         if let d = try? vault.read("model.safetensors") {
             model = try? PersonalModel.from(data: d)
         }
@@ -516,6 +555,7 @@ final class Coach: ObservableObject {
 
     private func saveIndex() throws { try vault?.write(try JSONEncoder().encode(entries), as: "index.json") }
     private func saveMetrics() throws { try vault?.write(try JSONEncoder().encode(metrics), as: "metrics.json") }
+    private func saveJudgments() throws { try vault?.write(try JSONEncoder().encode(judgments), as: "judgments.json") }
 }
 
 /// A yes/no the main thread sets and a running training reads (stop; the app
