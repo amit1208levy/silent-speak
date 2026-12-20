@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: key
-        run: echo "key=whisper-${MODEL_REVISION}-${TOOLS_COMMIT}-${{ hashFiles('ios/tools/requirements-whisper.txt', 'ios/tools/quantize_whisper.py') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=whisper-${MODEL_REVISION}-${TOOLS_COMMIT}-${{ hashFiles('ios/tools/requirements-whisper.txt', 'ios/tools/quantize_whisper.py', 'ios/tools/convert_whisper.py') }}" >> "$GITHUB_OUTPUT"
       - id: cache
         uses: actions/cache@v4
         with:
@@ -118,7 +118,8 @@ jobs:
           pip install -q -r ios/tools/requirements-whisper.txt
           pip install -q --no-deps -e "$RUNNER_TEMP/wkt"
           python -c "import os; from huggingface_hub import snapshot_download as d; d(os.environ['MODEL'], revision=os.environ['MODEL_REVISION'], local_dir=os.path.join(os.environ['RUNNER_TEMP'], 'src'))"
-          whisperkit-generate-model --model-version "$RUNNER_TEMP/src" --output-dir "$RUNNER_TEMP/out"
+          # Keeps the parts as .mlpackage (whisperkittools would compile and delete them).
+          python ios/tools/convert_whisper.py --model-version "$RUNNER_TEMP/src" --output-dir "$RUNNER_TEMP/out"
           mkdir -p build/Whisper
           for m in MelSpectrogram AudioEncoder TextDecoder; do
             pkg="$(find "$RUNNER_TEMP/out" -maxdepth 3 -name "$m.mlpackage" | head -1)"
