@@ -57,6 +57,10 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     /// distance in mouth widths, mouth drop in eye distances), so that a
     /// screenshot says what to change.
     @Published private(set) var leftOutWhy = ""
+    /// Whether the mouth is seen well enough to record: a face, and at most
+    /// two of the last ten checks left out. Recording starts only then.
+    @Published private(set) var faceOK = false
+    private var lastOK = false
 
     /// Longest recording: a sentence, not a speech (also caps the memory used).
     static let maxSeconds = 8.0
@@ -214,6 +218,11 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
                     raw.width, raw.height, turns)
                 DispatchQueue.main.async { self.leftOutShare = share; self.leftOutWhy = why }
             }
+        }
+        let ok = found != nil && leftOut.suffix(10).filter { $0 != .kept }.count <= 2
+        if ok != lastOK {
+            lastOK = ok
+            DispatchQueue.main.async { self.faceOK = ok }
         }
         if showMouth {
             if showPoints {

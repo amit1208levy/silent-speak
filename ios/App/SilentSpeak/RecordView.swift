@@ -46,18 +46,29 @@ struct RecordView: View {
                 ZStack(alignment: .topLeading) {
                     CameraPreview(session: camera.session)
                         .frame(maxWidth: .infinity)
-                        .frame(height: showMouth ? 320 : 240)
+                        .frame(height: showMouth ? 460 : 340)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
-                    Label(camera.faceFound ? "רואה את הפנים" : "לא רואה פנים",
-                          systemImage: camera.faceFound ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    Label(faceLabel, systemImage: camera.faceOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .font(.footnote.bold())
                         .padding(8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .foregroundStyle(camera.faceFound ? .green : .orange)
+                        .foregroundStyle(camera.faceOK ? .green : .orange)
                         .padding(10)
                 }
+                // Everything about the picture sits on it, at fixed places,
+                // so nothing moves when a caption changes length.
                 .overlay(alignment: .bottomTrailing) {
                     if showMouth { mouthView.padding(10) }
+                }
+                .overlay(alignment: .topTrailing) {
+                    Button { showMouth.toggle() } label: {
+                        Label(showMouth ? "הסתר שפתיים" : "הצג מה שהמודל רואה",
+                              systemImage: showMouth ? "eye.slash" : "mouth")
+                            .font(.footnote.bold())
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .padding(10)
                 }
                 .overlay {
                     if camera.state == .denied {
@@ -66,10 +77,6 @@ struct RecordView: View {
                             .background(.background, in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
-
-                Toggle("הצג מה שהמודל רואה (השפתיים צריכות להיות באמצע ויציבות)", isOn: $showMouth)
-                    .font(.footnote)
-                    .tint(.green)
 
                 prompt
 
@@ -99,16 +106,26 @@ struct RecordView: View {
         }
     }
 
-    private var mouthCaption: String {
-        var text = showPoints ? "נקודות הפנים" : "מה שהמודל רואה"
-        if camera.leftOutShare > 0 { text += " · \(Int((camera.leftOutShare * 100).rounded()))% נפסלו" }
-        return text + " · הקש להחלפה"
+    private var faceLabel: String {
+        if camera.faceOK { return "רואה את הפה" }
+        return camera.faceFound ? "הפה לא נראה טוב: התיישר מול המצלמה" : "לא רואה פנים"
     }
 
-    /// The model's view of the mouth, as it will be cropped from a recording.
+    private var mouthCaption: String {
+        var text = showPoints ? "נקודות" : "המודל רואה"
+        if camera.leftOutShare > 0 { text += " · \(Int((camera.leftOutShare * 100).rounded()))% נפסלו" }
+        return text
+    }
+
+    private static let mouthSide: CGFloat = 200
+
+    /// The model's view of the mouth, as it will be cropped from a recording
+    /// (the mouth should sit at the cross, and stay there). Tap to switch to
+    /// the whole frame with the face points. Its captions sit inside it, so
+    /// its size never changes.
     private var mouthView: some View {
-        VStack(spacing: 2) {
-            Group {
+        let side = Self.mouthSide
+        return Group {
                 if let img = camera.mouthView {
                     Image(uiImage: img).resizable().interpolation(showPoints ? .medium : .none)
                         .aspectRatio(contentMode: .fit)
@@ -116,29 +133,39 @@ struct RecordView: View {
                     Color.black.overlay { Image(systemName: "mouth").foregroundStyle(.gray) }
                 }
             }
-            .frame(width: 180, height: 180)
+            .frame(width: side, height: side)
             .background(.black)
             .overlay {
-                // The mouth should sit around the middle, and stay there.
                 if !showPoints { Path { p in
-                    p.move(to: CGPoint(x: 90, y: 75)); p.addLine(to: CGPoint(x: 90, y: 105))
-                    p.move(to: CGPoint(x: 75, y: 90)); p.addLine(to: CGPoint(x: 105, y: 90))
+                    let c = side / 2
+                    p.move(to: CGPoint(x: c, y: c - 15)); p.addLine(to: CGPoint(x: c, y: c + 15))
+                    p.move(to: CGPoint(x: c - 15, y: c)); p.addLine(to: CGPoint(x: c + 15, y: c))
                 }
                 .stroke(.green.opacity(0.6), lineWidth: 1) }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .bottom) {
+                Text(mouthCaption).font(.caption).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .padding(4)
+            }
+            .overlay(alignment: .top) {
+                if !camera.leftOutWhy.isEmpty {
+                    Text(camera.leftOutWhy).font(.system(size: 9).monospacedDigit()).foregroundStyle(.white)
+                        .lineLimit(1).minimumScaleFactor(0.5)
+                        .environment(\.layoutDirection, .leftToRight)
+                        .padding(.horizontal, 4)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .padding(4)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
             .onTapGesture {
                 showPoints.toggle()
                 camera.showPoints = showPoints
             }
-            Text(mouthCaption).font(.caption).foregroundStyle(.white)
-                .padding(.horizontal, 4).background(.black.opacity(0.5), in: Capsule())
-            if !camera.leftOutWhy.isEmpty {
-                Text(camera.leftOutWhy).font(.caption2.monospacedDigit()).foregroundStyle(.white)
-                    .environment(\.layoutDirection, .leftToRight)
-                    .padding(.horizontal, 4).background(.black.opacity(0.5), in: Capsule())
-            }
-        }
     }
 
     @ViewBuilder private var prompt: some View {
@@ -214,12 +241,13 @@ struct RecordView: View {
     }
 
     private var canRecord: Bool {
-        coach.canRecord && camera.state == .running && !(mode == .free && coach.model == nil)
+        coach.canRecord && camera.state == .running && !(mode == .free && coach.model == nil) && camera.faceOK
     }
 
     /// Press and hold while speaking; release when done.
     private var recordButton: some View {
-        Text(camera.recording ? "שחרר בסוף המשפט" : "החזק ודבר")
+        Text(camera.recording ? "שחרר בסוף המשפט"
+             : camera.state == .running && !camera.faceOK ? "קודם שהפה ייראה טוב" : "החזק ודבר")
             .font(.title2.bold())
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, minHeight: 64)
@@ -274,6 +302,10 @@ struct RecordView: View {
                     let what = t.map { "\"\($0)\": " } ?? ""
                     if (error as? Coach.Failure) == .noFace {
                         message = what + "לא נמצאו פנים בהקלטה. נסה שוב מול המצלמה."
+                    } else if (error as? Coach.Failure) == .leftOut {
+                        message = "ההקלטה נפסלה ולא נשמרה: בחלק גדול ממנה הפה לא נראה טוב. נסה שוב."
+                        // The same sentence again.
+                        if let t, m != .free { sentence = t }
                     } else if (error as? Coach.Failure) == .tooShort || (error as? Encoder.Failure) == .tooShort {
                         message = what + "קצר מדי."
                     } else {
