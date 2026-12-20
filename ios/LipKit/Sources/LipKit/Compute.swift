@@ -27,6 +27,33 @@ public enum Compute {
         inBackground ? try Device.withDefaultDevice(.cpu, body) : try body()
     }
 
+    /// After iOS refuses GPU work, MLX keeps the error in each stream that
+    /// touched the failed work, and throws it again at that stream's next use:
+    /// the CPU stream too, when a CPU step waited for a GPU result. And MLX
+    /// clears the CPU stream's error only on the app's main thread, never on
+    /// the training's own thread, so a retry on the CPU failed again at once
+    /// with the same message. This throws the kept errors away: the CPU
+    /// stream's always; the GPU stream's only when `gpu` is true, which must
+    /// be in the foreground (clearing it runs a tiny piece of GPU work). Call
+    /// it when nothing else is using MLX.
+    public static func clearStaleErrors(gpu: Bool) {
+        withErrorHandler({ _ in }) {
+            Stream.cpu.synchronize()
+            Device.withDefaultDevice(.cpu) {
+                let one = MLXArray(Float(1)) + 1
+                eval(one)
+            }
+            Stream.cpu.synchronize()
+            if gpu {
+                Device.withDefaultDevice(.gpu) {
+                    let one = MLXArray(Float(1)) + 1
+                    eval(one)
+                }
+                Stream.gpu.synchronize()
+            }
+        }
+    }
+
     /// Whether an MLX error message is iOS refusing GPU work from the
     /// background (the work can be done again on the CPU).
     public static func isBackgroundRefusal(_ message: String) -> Bool {

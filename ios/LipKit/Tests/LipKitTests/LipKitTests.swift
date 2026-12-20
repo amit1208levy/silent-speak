@@ -264,6 +264,10 @@ private final class Counter: @unchecked Sendable {
         let v = Compute.run { (MLXArray([1, 2, 3] as [Float]) * 2).sum().item(Float.self) }
         Compute.inBackground = false
         #expect(v == 12)
+        // Throwing away kept errors leaves MLX working.
+        Compute.clearStaleErrors(gpu: false)
+        let w = Device.withDefaultDevice(.cpu) { (MLXArray([1, 2, 3] as [Float]) * 3).sum().item(Float.self) }
+        #expect(w == 18)
     }
 
     @Test func mouthScaleFindsAWrongCrop() throws {
