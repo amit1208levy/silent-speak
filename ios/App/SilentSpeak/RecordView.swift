@@ -80,16 +80,27 @@ struct RecordView: View {
 
                 prompt
 
-                recordButton
-
                 status
 
                 if let reading { ReadingView(reading: reading, said: readingFor, big: mode != .train) }
             }
             .padding()
         }
+        // The button is outside the scroll view: a touch on a scroll view is
+        // held back a moment (it may be the start of a scroll), which made
+        // the press feel like it needed a long hold.
+        .safeAreaInset(edge: .bottom) {
+            recordButton
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .background(.bar)
+        }
         .navigationTitle("מצלמה")
         .navigationBarTitleDisplayMode(.inline)
+        // Pressed while the mouth was not yet seen well: start as soon as it is.
+        .onChange(of: canRecord) { _, can in
+            if can, pressing, !camera.recording { start() }
+        }
         .onAppear {
             camera.showMouth = showMouth
             camera.showPoints = showPoints
@@ -253,8 +264,7 @@ struct RecordView: View {
             .frame(maxWidth: .infinity, minHeight: 64)
             .background(camera.recording ? Color.red : Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
             .opacity(canRecord ? 1 : 0.4)
-            // Before the scroll view's own gesture, so a hold is never taken for a scroll.
-            .highPriorityGesture(DragGesture(minimumDistance: 0)
+            .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in
                     guard !pressing else { return }
                     pressing = true
