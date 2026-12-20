@@ -262,7 +262,7 @@ struct RecordView: View {
                 .disabled(camera.recording)
             }
         case .test:
-            Text("תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
+            Text("תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, במילים מהמילון העברי, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 70)
@@ -612,19 +612,25 @@ struct ReadingView: View {
                 Label(right ? "המודל זיהה נכון" : "המודל טעה", systemImage: right ? "checkmark.seal.fill" : "xmark.seal.fill")
                     .foregroundStyle(right ? .green : .red).font(.headline)
             }
+            // Free reading: any sentence of real Hebrew words.
+            if let free = reading.free, !free.isEmpty {
+                Text("המודל כתב:").font(.footnote).foregroundStyle(.secondary)
+                Text(free).font(big ? .title.bold() : .title3.bold())
+            }
             if let top = reading.closest.first {
-                if top.p < 0.5 {
+                if reading.free == nil, top.p < 0.5 {
                     Label("המודל לא בטוח. אם אמרת משפט שלא ברשימה, הוא לא יכול לבחור אותו: תסתכל על האותיות.",
                           systemImage: "questionmark.circle")
                         .font(.footnote).foregroundStyle(.orange)
                 }
-                Text(top.p < 0.5 ? "הניחוש הקרוב ביותר:" : "המשפט הקרוב ביותר:").font(.footnote).foregroundStyle(.secondary)
-                Text(top.text).font(big ? .title.bold() : .title3.bold())
+                Text(top.p < 0.5 ? "מהרשימה, הכי קרוב (לא בטוח):" : "המשפט הקרוב ברשימה:")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text(top.text).font(reading.free == nil ? (big ? .title.bold() : .title3.bold()) : .headline)
             }
             Text("האותיות שהמודל ראה: \(reading.text.isEmpty ? "—" : reading.text)")
                 .font(.callout)
             if reading.closest.count > 1 {
-                Text("עוד אפשרויות:").font(.footnote).foregroundStyle(.secondary)
+                Text("עוד אפשרויות מהרשימה:").font(.footnote).foregroundStyle(.secondary)
                 ForEach(Array(reading.closest.enumerated()), id: \.offset) { i, r in
                     HStack {
                         Text("\(i + 1). \(r.text)")

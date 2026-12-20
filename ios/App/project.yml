@@ -30,6 +30,10 @@ targets:
       # The same sentence bank as the web app (sentences/he.txt).
       - path: ../../sentences/he.txt
         buildPhase: resources
+      # Hebrew words and how often each is said, for free reading
+      # (ios/tools/make_lexicon.py; CC BY-SA 4.0).
+      - path: ../../sentences/he_words.txt
+        buildPhase: resources
       # The Hebrew transcriber, compiled for WhisperKit by CI (the whisper
       # job); copied in as a folder. Absent in a local build without it.
       - path: Whisper

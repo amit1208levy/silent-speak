@@ -13,12 +13,14 @@ struct ProgressChart: View {
     @State private var measure = Measure.judged
 
     enum Measure: String, CaseIterable, Identifiable {
-        case judged = "הסימון שלך", sentence = "משפט נכון", words = "שגיאות מילים", letters = "שגיאות אותיות"
+        case judged = "הסימון שלך", free = "שגיאות בתמלול חופשי", sentence = "משפט נכון מהרשימה",
+             words = "שגיאות מילים (אותיות בלבד)", letters = "שגיאות אותיות"
         var id: Self { self }
         var higherIsBetter: Bool { self == .judged || self == .sentence }
         func value(_ e: Evaluation) -> Double? {
             switch self {
             case .judged: return nil
+            case .free: return e.freeWER
             case .sentence: return e.sentenceAccuracy
             case .words: return e.wer
             case .letters: return e.cer
@@ -59,7 +61,8 @@ struct ProgressChart: View {
             Picker("מדד", selection: $measure) {
                 ForEach(Measure.allCases) { Text($0.rawValue).tag($0) }
             }
-            .pickerStyle(.segmented)
+            // Five measures do not fit side by side on a phone.
+            .pickerStyle(.menu)
 
             if measure == .judged, points.isEmpty {
                 Text("בלשונית מבחן תגיד מה שאתה רוצה ותסמן אם המודל צדק או טעה. כאן תראה כמה פעמים כל גרסה צדקה.")

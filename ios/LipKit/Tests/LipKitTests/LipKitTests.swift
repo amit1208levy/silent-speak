@@ -377,3 +377,71 @@ private final class Counter: @unchecked Sendable {
         #expect(back.lengthPrior == LengthPrior(mean: -1.1, spread: 0.2))
     }
 }
+
+@Suite struct FreeReadingTests {
+    /// Log-probabilities for a sequence of frames, each given as the
+    /// probability of a few outputs (the rest share what is left).
+    static func frames(_ rows: [[Int: Float]], outputs: Int) -> [Float] {
+        rows.flatMap { row -> [Float] in
+            let rest = max(1 - row.values.reduce(0, +), 1e-4) / Float(outputs - row.count)
+            return (0..<outputs).map { log(row[$0] ?? rest) }
+        }
+    }
+
+    /// A frame of one output, then a blank.
+    static func say(_ c: Int, _ p: Float = 0.9) -> [[Int: Float]] { [[c: p], [0: 0.9]] }
+
+    static let vocab = PersonalModel.buildVocab(["שלום מה מי שלומך בוקר טוב"])
+    static func id(_ s: String) -> Int { vocab.firstIndex(of: s)! + 1 }
+
+    @Test func onlyRealWords() {
+        let v = Self.vocab
+        let words = WordModel(corpus: [("שלום", 100), ("טוב", 50)], sentences: [], vocab: v)
+        // The last letter looks a little more like ב than ם: letter by letter
+        // that reads "שלוב", which is no word.
+        var rows = Self.say(Self.id("ש")) + Self.say(Self.id("ל")) + Self.say(Self.id("ו"))
+        rows.append([Self.id("ב"): 0.5, Self.id("ם"): 0.4])
+        rows.append([0: 0.9])
+        let lp = Self.frames(rows, outputs: v.count + 1)
+        #expect(FreeReading.read(lp, outputs: v.count + 1, words: words, vocab: v) == ["שלום"])
+    }
+
+    @Test func ownSentencesDecideBetweenLookalikes() {
+        let v = Self.vocab
+        // In the corpus "מי" is more common, but the person says "מה שלומך".
+        let words = WordModel(corpus: [("מי", 1000), ("מה", 500), ("שלומך", 10)],
+                              sentences: ["מה שלומך"], vocab: v)
+        var rows = Self.say(Self.id("מ"))
+        rows.append([Self.id("ה"): 0.45, Self.id("י"): 0.45])
+        rows.append([0: 0.9])
+        rows += Self.say(1)
+        for c in "שלומך" { rows += Self.say(Self.id(String(c))) }
+        let lp = Self.frames(rows, outputs: v.count + 1)
+        #expect(FreeReading.read(lp, outputs: v.count + 1, words: words, vocab: v).first == "מה שלומך")
+    }
+
+    @Test func wordsWithUnknownLettersAreLeftOut() {
+        let words = WordModel(corpus: [("שלום", 1), ("זהב", 1)], sentences: ["בוקר טוב"], vocab: Self.vocab)
+        #expect(Set(words.words) == ["שלום", "בוקר", "טוב"])
+        #expect(WordModel.corpus(text: "# comment\nשלום 12\nbad\n").map(\.1) == [12])
+    }
+
+    @Test func tunesOnHeldBackRecordings() {
+        let v = Self.vocab
+        let words = WordModel(corpus: [("בוקר", 10), ("טוב", 10)], sentences: [], vocab: v)
+        var rows = [[Int: Float]]()
+        for c in "בוקר" { rows += Self.say(Self.id(String(c))) }
+        rows += Self.say(1)
+        for c in "טוב" { rows += Self.say(Self.id(String(c))) }
+        let lp = Self.frames(rows, outputs: v.count + 1)
+        let w = FreeReading.tune([(lp, v.count + 1, "בוקר טוב")], words: words, vocab: v)
+        #expect(w != nil && FreeReadingWeights.grid.contains(w!))
+    }
+
+    @Test func weightsSavedWithTheModel() throws {
+        let m = PersonalModel(vocab: Self.vocab, head: Head(outputs: Self.vocab.count + 1, inputSize: 8, hiddenSize: 4))
+        m.freeWeights = FreeReadingWeights(weight: 0.4, bonus: 2)
+        let back = try PersonalModel.from(data: m.toData())
+        #expect(back.freeWeights == FreeReadingWeights(weight: 0.4, bonus: 2))
+    }
+}

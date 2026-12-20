@@ -10,6 +10,19 @@ on the phone, and test it: in the Test tab the person says whatever they
 choose, sees what the model read, and marks it right or wrong (only that
 verdict is kept, `judgments.json`, not the clip).
 
+Free reading: besides picking the closest sentence from a list, the reader
+writes any sentence made of real Hebrew words (`LipKit/.../FreeReading.swift`).
+A CTC prefix beam search over the model's letters keeps only spellings that
+are words in the dictionary (`sentences/he_words.txt`: about 49,000 words of
+Hebrew subtitles with their frequencies, from hermitdave/FrequencyWords,
+OpenSubtitles 2018, CC BY-SA 4.0, pinned by `tools/make_lexicon.py`), and
+weighs each word by how likely it is after the one before: the bank's and the
+person's own sentences (those recorded aloud included) first, then how often
+it is said. How much the words count against the letters is chosen after each
+training on the held-back recordings, with a word model that has not seen
+their sentences. The chart and the Training tab show its word error rate on
+the test recordings ("שגיאות בתמלול חופשי").
+
 The Aloud mode ("בקול") records any sentence the person chooses, said aloud:
 the microphone is on in this mode only, the phone transcribes the sound with
 ivrit.ai's Hebrew Whisper (large-v3-turbo, Apache-2.0) through WhisperKit,
@@ -52,6 +65,7 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | `App/` | The SwiftUI app. `project.yml` generates the Xcode project (XcodeGen). |
 | `scripts/testflight.sh` | Signs the app and uploads it to TestFlight (run by CI). |
 | `tools/quantize_whisper.py`, `tools/requirements-whisper.txt` | The Hebrew transcriber: converted by CI on macOS (whisperkittools, pinned), its weights stored in 8 bits, about 0.8 GB in the app. |
+| `tools/make_lexicon.py` | Writes `sentences/he_words.txt`, the dictionary of free reading (pinned source, checked by SHA-256). |
 | `tools/convert_encoder.py` | Converts the visual encoder to Core ML (run by CI; about 1 GB of weights, non-commercial licence). |
 
 ## Building without a Mac
