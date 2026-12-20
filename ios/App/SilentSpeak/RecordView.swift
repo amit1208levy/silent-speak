@@ -27,7 +27,13 @@ struct RecordView: View {
     // memory), so coming back shows the same mode and sentence.
     @SceneStorage("record.mode") private var mode = Mode.train
     @SceneStorage("record.sentence") private var sentence = ""
-    @State private var pressing = false
+    /// Recording was asked for (a tap, or a press still held) and starts as
+    /// soon as the mouth is seen well.
+    @State private var armed = false
+    /// The current touch on the button: when it began, and whether it asked
+    /// to record (a touch that stops a recording asks nothing on release).
+    @State private var touchAt: Date?
+    @State private var touchArmed = false
     @State private var startedAt = Date()
     @State private var message = ""
     @State private var reading: Coach.Reading?
@@ -97,15 +103,16 @@ struct RecordView: View {
         }
         .navigationTitle("מצלמה")
         .navigationBarTitleDisplayMode(.inline)
-        // Pressed while the mouth was not yet seen well: start as soon as it is.
+        // Asked for while the mouth was not yet seen well: start as soon as it is.
         .onChange(of: canRecord) { _, can in
-            if can, pressing, !camera.recording { start() }
+            if can, armed, !camera.recording { start() }
         }
+        .onDisappear { armed = false }
         .onAppear {
             camera.showMouth = showMouth
             camera.showPoints = showPoints
             if sentence.isEmpty, mode != .free { sentence = coach.prompt(test: mode == .test) }
-            camera.autoStop = { if camera.recording { stop() } }
+            camera.autoStop = { armed = false; if camera.recording { stop() } }
             camera.start()
         }
         .onChange(of: showMouth) { _, on in camera.showMouth = on }
@@ -255,29 +262,68 @@ struct RecordView: View {
         coach.canRecord && camera.state == .running && !(mode == .free && coach.model == nil) && camera.faceOK
     }
 
-    /// Press and hold while speaking; release when done.
+    /// A tap starts recording and the next tap stops it. A press held while
+    /// speaking also works: releasing it after a hold stops the recording.
+    /// The touch counts the moment the finger lands, not when it lifts.
     private var recordButton: some View {
-        Text(camera.recording ? "שחרר בסוף המשפט"
-             : camera.state == .running && !camera.faceOK ? "קודם שהפה ייראה טוב" : "החזק ודבר")
+        Text(buttonTitle)
             .font(.title2.bold())
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, minHeight: 64)
             .background(camera.recording ? Color.red : Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
-            .opacity(canRecord ? 1 : 0.4)
+            .opacity(canRecord || armed || camera.recording ? 1 : 0.4)
+            .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in
-                    guard !pressing else { return }
-                    pressing = true
-                    if canRecord, !camera.recording { start() }
+                    guard touchAt == nil else { return }
+                    touchDown()
                 }
-                .onEnded { _ in
-                    pressing = false
-                    if camera.recording { stop() }
-                })
-            .accessibilityLabel("החזק ודבר")
+                .onEnded { _ in touchUp() })
+            .accessibilityLabel(buttonTitle)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { touchDown(); touchUp() }
+    }
+
+    private var buttonTitle: String {
+        if camera.recording { return "הקש לסיום" }
+        if armed { return "מתחיל כשהפה ייראה טוב (הקש לביטול)" }
+        if camera.state == .running && !camera.faceOK { return "קודם שהפה ייראה טוב" }
+        return "הקש ודבר"
+    }
+
+    /// Hold at least this long for the release to end the recording.
+    private static let hold: TimeInterval = 0.6
+
+    private func touchDown() {
+        let now = Date()
+        touchAt = now
+        touchArmed = false
+        if camera.recording {
+            armed = false
+            stop()
+        } else if armed {
+            armed = false
+        } else {
+            armed = true
+            touchArmed = true
+            if canRecord { start() }
+        }
+    }
+
+    private func touchUp() {
+        defer { touchAt = nil; touchArmed = false }
+        guard touchArmed, camera.recording, let touchAt else { return }
+        // Held while speaking: the release ends it. A short tap leaves it
+        // recording until the next tap.
+        let since = max(touchAt, startedAt)
+        if Date().timeIntervalSince(since) >= Self.hold {
+            armed = false
+            stop()
+        }
     }
 
     private func start() {
+        armed = false
         reading = nil
         message = ""
         startedAt = Date()
@@ -287,10 +333,10 @@ struct RecordView: View {
 
     private func stop() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        // A tap, not a hold: nothing was said.
-        if Date().timeIntervalSince(startedAt) < 0.5 {
+        // Stopped at once: nothing was said.
+        if Date().timeIntervalSince(startedAt) < 0.3 {
             camera.stopRecording { _ in }
-            message = "החזק את הכפתור כל זמן שאתה מדבר."
+            message = "קצר מדי."
             return
         }
         let m = mode
