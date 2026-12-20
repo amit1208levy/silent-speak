@@ -78,6 +78,9 @@ public final class PersonalModel {
     public var version: Int
     /// This person's pace, for reading; nil until known.
     public var lengthPrior: LengthPrior?
+    /// How free reading weighs words against letters, tuned on the
+    /// held-back recordings; nil until tuned (then the standard weights).
+    public var freeWeights: FreeReadingWeights?
 
     public init(vocab: [String], head: Head, version: Int = 0, lengthPrior: LengthPrior? = nil) {
         self.vocab = vocab
@@ -123,6 +126,23 @@ public final class PersonalModel {
     }
 
     public func read(_ f: Features) -> String { decode(logProbs(f)) }
+
+    /// Free reading: the best sentences of real words (see FreeReading).
+    /// `words` must have been made with this model's vocab.
+    public func freeRead(_ lp: MLXArray, words: WordModel, top: Int = 1, weights: FreeReadingWeights? = nil) -> [String] {
+        let flat = Compute.run { lp.asArray(Float.self) }
+        return FreeReading.read(flat, outputs: lp.dim(1), words: words, vocab: vocab,
+                                weights: weights ?? freeWeights ?? .standard, top: top)
+    }
+
+    /// Picks the free-reading weights that read these recordings best.
+    public func tuneFreeReading(_ items: [Sample], words: WordModel) {
+        let prepared = items.map { s -> (logProbs: [Float], outputs: Int, text: String) in
+            let lp = logProbs(s.features)
+            return (Compute.run { lp.asArray(Float.self) }, lp.dim(1), s.text)
+        }
+        if let w = FreeReading.tune(prepared, words: words, vocab: vocab) { freeWeights = w }
+    }
 
     /// The pace of these recordings, for `lengthPrior`.
     public func lengthPrior(of samples: [(text: String, frames: Int)]) -> LengthPrior? {
@@ -174,6 +194,10 @@ public final class PersonalModel {
             meta["lengthMean"] = String(p.mean)
             meta["lengthSpread"] = String(p.spread)
         }
+        if let w = freeWeights {
+            meta["freeWeight"] = String(w.weight)
+            meta["freeBonus"] = String(w.bonus)
+        }
         return try saveToData(arrays: arrays, metadata: meta)
     }
 
@@ -188,7 +212,11 @@ public final class PersonalModel {
         let prior = Double(meta["lengthMean"] ?? "").flatMap { m in
             Double(meta["lengthSpread"] ?? "").map { LengthPrior(mean: m, spread: $0) }
         }
-        return PersonalModel(vocab: vocab, head: head, version: Int(meta["version"] ?? "") ?? 0, lengthPrior: prior)
+        let model = PersonalModel(vocab: vocab, head: head, version: Int(meta["version"] ?? "") ?? 0, lengthPrior: prior)
+        if let w = Float(meta["freeWeight"] ?? ""), let b = Float(meta["freeBonus"] ?? "") {
+            model.freeWeights = FreeReadingWeights(weight: w, bonus: b)
+        }
+        return model
     }
 }
 
@@ -197,14 +225,17 @@ public struct Evaluation: Sendable, Codable, Equatable {
     public var cer: Double
     public var wer: Double
     public var sentenceAccuracy: Double?
+    /// Error rates of free reading (real words, any sentence); nil when not measured.
+    public var freeWER: Double? = nil
+    public var freeCER: Double? = nil
 }
 
 extension PersonalModel {
     /// Corpus error rates of free reading, and how often the right sentence
     /// is picked from the candidates.
-    public func evaluate(_ items: [Sample], candidates: [String]? = nil) -> Evaluation? {
+    public func evaluate(_ items: [Sample], candidates: [String]? = nil, words: WordModel? = nil) -> Evaluation? {
         guard !items.isEmpty else { return nil }
-        var ce = 0, cn = 0, we = 0, wn = 0, hit = 0
+        var ce = 0, cn = 0, we = 0, wn = 0, hit = 0, fwe = 0, fce = 0
         for s in items {
             let lp = logProbs(s.features)
             let hyp = decode(lp)
@@ -214,8 +245,15 @@ extension PersonalModel {
                TextNorm.normalize(r.text) == TextNorm.normalize(s.text) {
                 hit += 1
             }
+            if let words {
+                let free = freeRead(lp, words: words).first ?? ""
+                fwe += TextNorm.errors(ref: s.text, hyp: free, words: true).0
+                fce += TextNorm.errors(ref: s.text, hyp: free, words: false).0
+            }
         }
         return Evaluation(n: items.count, cer: Double(ce) / Double(cn), wer: Double(we) / Double(wn),
-                          sentenceAccuracy: candidates == nil ? nil : Double(hit) / Double(items.count))
+                          sentenceAccuracy: candidates == nil ? nil : Double(hit) / Double(items.count),
+                          freeWER: words == nil ? nil : Double(fwe) / Double(wn),
+                          freeCER: words == nil ? nil : Double(fce) / Double(cn))
     }
 }
