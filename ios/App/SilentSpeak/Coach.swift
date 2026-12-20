@@ -38,7 +38,11 @@ final class Coach: ObservableObject {
         let right: Bool?
     }
 
-    enum Failure: Error { case noFace, tooShort, noEncoder }
+    enum Failure: Error { case noFace, leftOut, tooShort, noEncoder }
+
+    /// The share of a recording's frames whose face must be kept for it to
+    /// be saved: a crop guessed for most of the frames is not worth training on.
+    nonisolated static let minKept = 0.75
 
     static let minToTrain = 20
     static let trainEvery = 20
@@ -185,7 +189,8 @@ final class Coach: ObservableObject {
 
     nonisolated static func crops(_ clip: Camera.Clip) throws -> [[UInt8]] {
         let found = clip.points.filter { $0 != nil }.count
-        guard found >= max(2, clip.points.count / 20) else { throw Failure.noFace }
+        guard found >= 2 else { throw Failure.noFace }
+        guard Double(found) >= minKept * Double(clip.points.count) else { throw Failure.leftOut }
         guard clip.frames.count >= Encoder.minFrames else { throw Failure.tooShort }
         return try MouthCrop.crops(frames: clip.frames, points: clip.points)
     }

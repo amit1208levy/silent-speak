@@ -43,6 +43,9 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     /// Leaves out frames where the face finder got the size of the face wrong.
     private var steady = FaceSteadiness()
     private var lastSeen = -Double.infinity
+    /// Clockwise quarter turns that make the camera's frames upright (found
+    /// from where the mouth is against the eyes).
+    private var turns = 0
     /// Why a found face was kept or left out.
     enum Check { case kept, shape, scale, jump }
     /// The last 30 checks.
@@ -54,6 +57,10 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     /// distance in mouth widths, mouth drop in eye distances), so that a
     /// screenshot says what to change.
     @Published private(set) var leftOutWhy = ""
+    /// Whether the mouth is seen well enough to record: a face, and at most
+    /// two of the last ten checks left out. Recording starts only then.
+    @Published private(set) var faceOK = false
+    private var lastOK = false
 
     /// Longest recording: a sentence, not a speech (also caps the memory used).
     static let maxSeconds = 8.0
@@ -156,15 +163,35 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         frameCount += 1
         // Between recordings the face check only drives the indicator: every
-        // third frame is enough and keeps the phone cooler.
-        guard isRecording || frameCount % 3 == 0 else { return }
-        let found = Self.facePoints(buffer)
+        // third frame is enough and keeps the phone cooler. The mouth view
+        // still gets every frame, from the latest points, so that it moves.
+        let detect = isRecording || frameCount % 3 == 0
+        let live = showMouth && !showPoints
+        guard detect || (live && !recent.isEmpty) else { return }
+        guard let raw = Self.gray(buffer) else { return }
+        // The camera may hand frames over on their side; everything after
+        // this (the face finder, the crops, the recording) gets them upright.
+        let gray = raw.rotated(quarterTurns: turns)
+        let t = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+        guard detect else {
+            updateMouthView(gray, detected: false, found: true, face: nil, time: t)
+            return
+        }
+        var found = Self.facePoints(gray)
+        if let f = found {
+            let more = FaceRegions.uprightTurns(f.points)
+            if more != 0 {
+                // Turn the next frames too; this one's points are not to be trusted.
+                turns = (turns + more) % 4
+                found = nil
+                recent.removeAll()
+            }
+        }
         if (found != nil) != lastFace {
             lastFace = found != nil
             let f = lastFace
             DispatchQueue.main.async { self.faceFound = f }
         }
-        let t = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
         // A face lost for a while may come back at another size.
         if found != nil, t - lastSeen > 1 { steady.reset() }
         var face = found?.points
@@ -186,16 +213,22 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             if abs(share - leftOutShareSeen) >= 0.05 || (share == 0) != (leftOutShareSeen == 0) || frameCount % 30 == 0 {
                 leftOutShareSeen = share
                 let why = share < 0.2 && !showPoints ? "" : String(
-                    format: "צורה %d · גודל %d · קפיצה %d · %.2f / %.2f / %.2f",
-                    shape, scale, jump, f.shape?.mouthWidths ?? 0, f.shape?.drop ?? 0, f.scale ?? 0)
+                    format: "צורה %d · גודל %d · קפיצה %d · %.2f / %.2f / %.2f · %dx%d ↻%d",
+                    shape, scale, jump, f.shape?.mouthWidths ?? 0, f.shape?.drop ?? 0, f.scale ?? 0,
+                    raw.width, raw.height, turns)
                 DispatchQueue.main.async { self.leftOutShare = share; self.leftOutWhy = why }
             }
         }
-        if showMouth, frameCount % 3 == 0 {
+        let ok = found != nil && leftOut.suffix(10).filter { $0 != .kept }.count <= 2
+        if ok != lastOK {
+            lastOK = ok
+            DispatchQueue.main.async { self.faceOK = ok }
+        }
+        if showMouth {
             if showPoints {
-                updatePointsView(buffer, found: found, kept: face != nil)
-            } else if found == nil || face != nil {
-                updateMouthView(buffer, face: face, time: t)
+                updatePointsView(gray, found: found, kept: face != nil)
+            } else {
+                updateMouthView(gray, detected: true, found: found != nil, face: face, time: t)
             }
         }
         guard isRecording else { return }
@@ -206,23 +239,26 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             }
             return
         }
-        guard let gray = Self.gray(buffer) else { return }
         frames.append(gray)
         points.append(face)
         times.append(t)
     }
 
-    /// The live mouth crop, about ten times a second. Smoothed over the last
-    /// quarter of a second, about as a recording is (it also looks ahead).
-    private func updateMouthView(_ buffer: CVPixelBuffer, face: FacePoints?, time: Double) {
-        guard let face else {
-            recent.removeAll()
-            DispatchQueue.main.async { self.mouthView = nil }
-            return
+    /// The live mouth crop, on every frame: the points (found on every third
+    /// frame, smoothed over the last quarter of a second, about as a
+    /// recording is) place it, and the frame's own pixels fill it, so the
+    /// lips move as they do. A left-out frame keeps the points before it.
+    private func updateMouthView(_ gray: GrayImage, detected: Bool, found: Bool, face: FacePoints?, time: Double) {
+        if detected {
+            guard found else {
+                recent.removeAll()
+                DispatchQueue.main.async { self.mouthView = nil }
+                return
+            }
+            if let face { recent.append((time, face)) }
+            recent.removeAll { time - $0.0 > 0.25 }
         }
-        recent.append((time, face))
-        recent.removeAll { time - $0.0 > 0.25 }
-        guard let gray = Self.gray(buffer),
+        guard !recent.isEmpty,
               let pixels = MouthCrop.liveView(gray, recent: recent.map(\.1)),
               let image = Self.grayImage(pixels, side: MouthCrop.inner) else { return }
         DispatchQueue.main.async { if self.showMouth { self.mouthView = image } }
@@ -232,9 +268,8 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     /// (blue), the four points (red: right eye, blue: left eye, green: nose,
     /// purple: mouth) and the square cut out for the model (green when the
     /// frame is kept, red when it is left out).
-    private func updatePointsView(_ buffer: CVPixelBuffer, found: Found?, kept: Bool) {
-        guard let gray = Self.gray(buffer),
-              let frame = Self.grayImage(gray.pixels, width: gray.width, height: gray.height) else { return }
+    private func updatePointsView(_ gray: GrayImage, found: Found?, kept: Bool) {
+        guard let frame = Self.grayImage(gray.pixels, width: gray.width, height: gray.height) else { return }
         let size = CGSize(width: gray.width, height: gray.height)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -268,13 +303,17 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     }
 
     static func grayImage(_ pixels: [UInt8], width: Int, height: Int) -> UIImage? {
+        grayCGImage(pixels, width: width, height: height).map { UIImage(cgImage: $0) }
+    }
+
+    static func grayCGImage(_ pixels: [UInt8], width: Int, height: Int) -> CGImage? {
         guard pixels.count == width * height,
               let provider = CGDataProvider(data: Data(pixels) as CFData),
               let cg = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,
                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
                                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { return nil }
-        return UIImage(cgImage: cg)
+        return cg
     }
 
     /// Called when a recording reaches its longest; set by the screen.
@@ -304,16 +343,19 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         let box: CGRect
     }
 
-    static func facePoints(_ buffer: CVPixelBuffer) -> Found? {
+    /// Runs the face finder on the (upright) grey frame itself, so that its
+    /// points are in the same pixels as the crops and the recording.
+    static func facePoints(_ gray: GrayImage) -> Found? {
+        guard let image = grayCGImage(gray.pixels, width: gray.width, height: gray.height) else { return nil }
         let request = VNDetectFaceLandmarksRequest()
-        let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up)
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up)
         guard (try? handler.perform([request])) != nil,
               let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
               let lm = face.landmarks,
               let leftEye = lm.leftEye, let rightEye = lm.rightEye, let nose = lm.nose,
               let outer = lm.outerLips, let inner = lm.innerLips
         else { return nil }
-        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        let w = gray.width, h = gray.height
         let size = CGSize(width: w, height: h)
         func px(_ r: VNFaceLandmarkRegion2D) -> [SIMD2<Float>] {
             // Vision's origin is bottom left.

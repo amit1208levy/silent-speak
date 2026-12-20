@@ -236,6 +236,25 @@ private final class Counter: @unchecked Sendable {
         #expect(FaceRegions.plausible(turned, lips: lips.map(turn)))
     }
 
+    @Test func turnsFramesUpright() throws {
+        // A 3x2 image: 1 2 3 / 4 5 6. Clockwise: 4 1 / 5 2 / 6 3.
+        let img = GrayImage(width: 3, height: 2, pixels: [1, 2, 3, 4, 5, 6])
+        let cw = img.rotated(quarterTurns: 1)
+        #expect(cw.width == 2 && cw.height == 3 && cw.pixels == [4, 1, 5, 2, 6, 3])
+        #expect(img.rotated(quarterTurns: 2).pixels == [6, 5, 4, 3, 2, 1])
+        #expect(img.rotated(quarterTurns: 3).pixels == [3, 6, 2, 5, 1, 4])
+        #expect(img.rotated(quarterTurns: 4).pixels == img.pixels)
+        // An upright face needs no turn; one lying with its mouth to the
+        // right of its eyes needs one clockwise turn, and so on.
+        let up: FacePoints = [[100, 100], [160, 100], [130, 135], [130, 160]]
+        #expect(FaceRegions.uprightTurns(up) == 0)
+        func ccw(_ q: SIMD2<Float>) -> SIMD2<Float> { SIMD2(q.y, -q.x) }
+        let lying = up.map(ccw)           // turned a quarter anticlockwise
+        #expect(FaceRegions.uprightTurns(lying) == 1)
+        #expect(FaceRegions.uprightTurns(lying.map(ccw)) == 2)
+        #expect(FaceRegions.uprightTurns(lying.map(ccw).map(ccw)) == 3)
+    }
+
     @Test func backgroundRefusalIsRecognised() {
         // As iOS reported it on the phone (a training step after the app left).
         let msg = "Command buffer execution failed: [METAL] Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)."

@@ -27,6 +27,18 @@ public enum FaceRegions {
         return points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) ? points : nil
     }
 
+    /// How many clockwise quarter turns would make the face upright (the
+    /// mouth below the eyes): 0 when it already is. The other points assume
+    /// an upright face (which eye is which, where the nose's base is), so a
+    /// frame on its side is turned first.
+    public static func uprightTurns(_ p: FacePoints) -> Int {
+        guard p.count == 4 else { return 0 }
+        let down = p[3] - (p[0] + p[1]) / 2
+        if abs(down.y) >= abs(down.x) { return down.y >= 0 ? 0 : 2 }
+        // Mouth to the right of the eyes: turning clockwise brings it down.
+        return down.x > 0 ? 1 : 3
+    }
+
     /// The face's proportions, measured along and across the line through
     /// the eyes, so that a tilted head (or a picture that is turned) measures
     /// the same: the eye distance in mouth widths, and how far the mouth is
