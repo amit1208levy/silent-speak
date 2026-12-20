@@ -426,7 +426,12 @@ struct ReadingView: View {
                     .foregroundStyle(right ? .green : .red).font(.headline)
             }
             if let top = reading.closest.first {
-                Text("המשפט הקרוב ביותר:").font(.footnote).foregroundStyle(.secondary)
+                if top.p < 0.5 {
+                    Label("המודל לא בטוח. אם אמרת משפט שלא ברשימה, הוא לא יכול לבחור אותו: תסתכל על האותיות.",
+                          systemImage: "questionmark.circle")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+                Text(top.p < 0.5 ? "הניחוש הקרוב ביותר:" : "המשפט הקרוב ביותר:").font(.footnote).foregroundStyle(.secondary)
                 Text(top.text).font(big ? .title.bold() : .title3.bold())
             }
             Text("האותיות שהמודל ראה: \(reading.text.isEmpty ? "—" : reading.text)")

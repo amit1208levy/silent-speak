@@ -358,3 +358,22 @@ private final class Counter: @unchecked Sendable {
         #expect(cov.pick([], recorded: [:], using: &rng) == nil)
     }
 }
+
+@Suite struct LengthPriorTests {
+    @Test func learnsThePaceAndSetsAsideWrongLengths() {
+        // About one letter every 3 frames.
+        let prior = LengthPrior([(10, 30), (20, 62), (15, 44), (30, 88), (12, 37)])!
+        #expect(prior.penalty(letters: 20, frames: 60) < 0.5)
+        // A 9-letter sentence for a 90-frame clip is far too short.
+        #expect(prior.penalty(letters: 9, frames: 90) > 10)
+        #expect(LengthPrior([(10, 30)]) == nil)
+    }
+
+    @Test func savedWithTheModel() throws {
+        let vocab = PersonalModel.buildVocab(["אבג"])
+        let m = PersonalModel(vocab: vocab, head: Head(outputs: vocab.count + 1, inputSize: 8, hiddenSize: 4),
+                              lengthPrior: LengthPrior(mean: -1.1, spread: 0.2))
+        let back = try PersonalModel.from(data: m.toData())
+        #expect(back.lengthPrior == LengthPrior(mean: -1.1, spread: 0.2))
+    }
+}

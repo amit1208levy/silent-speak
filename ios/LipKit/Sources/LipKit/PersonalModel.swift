@@ -34,6 +34,40 @@ public struct Ranked: Sendable, Equatable {
     public var p: Float
 }
 
+/// How long a sentence of a given length takes this person to say, from
+/// their own training recordings: the log of letters per frame, its mean and
+/// spread. Reading uses it to set aside sentences far too short or too long
+/// for the clip. Without it a model that is still learning favours the
+/// shortest sentences (a short sentence needs the fewest confident letters),
+/// and reads almost everything as one of them.
+public struct LengthPrior: Codable, Sendable, Equatable {
+    public let mean: Double
+    public let spread: Double
+
+    public init(mean: Double, spread: Double) {
+        self.mean = mean
+        self.spread = spread
+    }
+
+    /// From (letters, frames) of recordings; nil with fewer than 5.
+    public init?(_ items: [(letters: Int, frames: Int)]) {
+        let r = items.filter { $0.letters > 0 && $0.frames > 0 }.map { log(Double($0.letters) / Double($0.frames)) }
+        guard r.count >= 5 else { return nil }
+        let m = r.reduce(0, +) / Double(r.count)
+        let v = r.reduce(0) { $0 + ($1 - m) * ($1 - m) } / Double(r.count - 1)
+        // Never narrower than this: a person does not always speak at one pace.
+        self.init(mean: m, spread: max(0.15, v.squareRoot()))
+    }
+
+    /// Added to a candidate's score (in the same units, nats): 0 at this
+    /// person's usual pace, growing with the square of the distance from it.
+    public func penalty(letters: Int, frames: Int) -> Float {
+        guard letters > 0, frames > 0 else { return 0 }
+        let z = (log(Double(letters) / Double(frames)) - mean) / spread
+        return Float(0.5 * z * z)
+    }
+}
+
 public enum ModelError: Error {
     case badFile
 }
@@ -42,11 +76,14 @@ public final class PersonalModel {
     public let vocab: [String]            // vocab[i] is output i + 1; output 0 is blank
     public let head: Head
     public var version: Int
+    /// This person's pace, for reading; nil until known.
+    public var lengthPrior: LengthPrior?
 
-    public init(vocab: [String], head: Head, version: Int = 0) {
+    public init(vocab: [String], head: Head, version: Int = 0, lengthPrior: LengthPrior? = nil) {
         self.vocab = vocab
         self.head = head
         self.version = version
+        self.lengthPrior = lengthPrior
         head.train(false)
     }
 
@@ -87,8 +124,14 @@ public final class PersonalModel {
 
     public func read(_ f: Features) -> String { decode(logProbs(f)) }
 
-    /// Score each candidate sentence by how likely the model finds it; the
-    /// best first, with its probability among the candidates.
+    /// The pace of these recordings, for `lengthPrior`.
+    public func lengthPrior(of samples: [(text: String, frames: Int)]) -> LengthPrior? {
+        LengthPrior(samples.map { (encode($0.text).count, $0.frames) })
+    }
+
+    /// Score each candidate sentence by how likely the model finds it, with
+    /// sentences far too short or too long for the clip set back (see
+    /// LengthPrior); the best first, with its probability among the candidates.
     public func rank(_ f: Features, candidates: [String], top: Int = 3, logProbs given: MLXArray? = nil) -> [Ranked] {
         let lp = given ?? logProbs(f)
         let frames = lp.dim(0)
@@ -104,7 +147,10 @@ public final class PersonalModel {
                 let batch = broadcast(expandedDimensions(lp, axis: 0), to: [chunk.count, frames, lp.dim(1)])
                 return CTC.nll(batch, tg).asArray(Float.self)
             }
-            for (c, v) in zip(chunk, nll) where v.isFinite && v < 1e8 { out.append(Ranked(text: c.0, nll: v, p: 0)) }
+            for (c, v) in zip(chunk, nll) where v.isFinite && v < 1e8 {
+                let score = v + (lengthPrior?.penalty(letters: c.1.count, frames: frames) ?? 0)
+                out.append(Ranked(text: c.0, nll: score, p: 0))
+            }
         }
         out.sort { $0.nll < $1.nll }
         if let best = out.first?.nll {
@@ -120,10 +166,15 @@ public final class PersonalModel {
     public func toData() throws -> Data {
         let arrays = Dictionary(uniqueKeysWithValues: head.parameters().flattened())
         let vocabJSON = String(decoding: try JSONEncoder().encode(vocab), as: UTF8.self)
-        return try saveToData(arrays: arrays, metadata: [
+        var meta = [
             "vocab": vocabJSON, "version": String(version),
             "input": String(head.inputSize), "hidden": String(head.hiddenSize),
-        ])
+        ]
+        if let p = lengthPrior {
+            meta["lengthMean"] = String(p.mean)
+            meta["lengthSpread"] = String(p.spread)
+        }
+        return try saveToData(arrays: arrays, metadata: meta)
     }
 
     public static func from(data: Data) throws -> PersonalModel {
@@ -134,7 +185,10 @@ public final class PersonalModel {
         let head = Head(outputs: vocab.count + 1, inputSize: input, hiddenSize: hidden)
         try head.update(parameters: ModuleParameters.unflattened(arrays), verify: .all)
         Compute.run { eval(head) }
-        return PersonalModel(vocab: vocab, head: head, version: Int(meta["version"] ?? "") ?? 0)
+        let prior = Double(meta["lengthMean"] ?? "").flatMap { m in
+            Double(meta["lengthSpread"] ?? "").map { LengthPrior(mean: m, spread: $0) }
+        }
+        return PersonalModel(vocab: vocab, head: head, version: Int(meta["version"] ?? "") ?? 0, lengthPrior: prior)
     }
 }
 
