@@ -1,0 +1,9 @@
+# Versions for converting the Hebrew Whisper with whisperkittools (pinned in
+# .github/workflows/ios.yml). Its own setup.py asks for these, except
+# argmaxtools, which it leaves unpinned.
+argmaxtools==0.1.23
+transformers==4.53.0
+torch==2.5.0
+numpy<2.4.0
+huggingface_hub==0.36.2
+coremltools==8.3.0

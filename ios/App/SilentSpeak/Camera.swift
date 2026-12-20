@@ -6,12 +6,16 @@ import Vision
 
 /// The front camera, upright and not mirrored. Every frame is checked for a
 /// face (to show whether the mouth is in view); while recording, the frame
-/// in grey and its four face points are kept. Nothing leaves the phone and
-/// no video is written anywhere.
+/// in grey and its four face points are kept. In the aloud mode only, the
+/// microphone is on too and the sound of a recording is kept until it is
+/// transcribed. Nothing leaves the phone and no video or sound is written
+/// anywhere.
 final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     struct Clip {
         let frames: [GrayImage]
         let points: [FacePoints?]
+        /// What was heard (16 kHz mono), in the aloud mode only.
+        var audio: [Float] = []
         var seconds: Double { Double(frames.count) / 25 }
     }
 
@@ -21,6 +25,11 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     @Published private(set) var state = State.idle
     @Published private(set) var faceFound = false
     @Published private(set) var recording = false
+    /// The microphone (the aloud mode): off, on, or not allowed.
+    enum Mic: Equatable { case off, on, denied }
+    @Published private(set) var mic = Mic.off
+    let audio = AudioTap()
+    private var micInput: AVCaptureDeviceInput?
     /// What the reading model sees (the mouth crop), while showMouth is on.
     @Published private(set) var mouthView: UIImage?
     /// Set by the screen; read on the frame queue.
@@ -95,7 +104,9 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     private func configure() {
         guard state != .running else { return }
         queue.async {
-            if self.session.inputs.isEmpty {
+            // (The microphone may already be there: the aloud mode asks for it at once.)
+            let hasCamera = self.session.inputs.contains { ($0 as? AVCaptureDeviceInput)?.device.hasMediaType(.video) == true }
+            if !hasCamera {
                 guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front),
                       let input = try? AVCaptureDeviceInput(device: device),
                       self.session.canAddInput(input)
@@ -129,9 +140,57 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         }
     }
 
+    /// Turns the microphone on (the aloud mode), asking for it the first time.
+    func enableAudio() {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: addMic()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { ok in
+                DispatchQueue.main.async { ok ? self.addMic() : (self.mic = .denied) }
+            }
+        default: mic = .denied
+        }
+    }
+
+    /// Turns the microphone off: it is used only in the aloud mode.
+    func disableAudio() {
+        if mic == .denied { mic = .off }
+        queue.async {
+            guard let input = self.micInput else { return }
+            self.session.beginConfiguration()
+            self.session.removeInput(input)
+            self.session.removeOutput(self.audio.output)
+            self.session.commitConfiguration()
+            self.micInput = nil
+            DispatchQueue.main.async { self.mic = .off }
+        }
+    }
+
+    private func addMic() {
+        queue.async {
+            guard self.micInput == nil else { return }
+            guard let device = AVCaptureDevice.default(for: .audio),
+                  let input = try? AVCaptureDeviceInput(device: device)
+            else {
+                DispatchQueue.main.async { self.mic = .denied }
+                return
+            }
+            self.session.beginConfiguration()
+            let ok = self.session.canAddInput(input) && self.session.canAddOutput(self.audio.output)
+            if ok {
+                self.session.addInput(input)
+                self.session.addOutput(self.audio.output)
+                self.micInput = input
+            }
+            self.session.commitConfiguration()
+            DispatchQueue.main.async { self.mic = ok ? .on : .denied }
+        }
+    }
+
     func startRecording() {
         guard !recording else { return }
         recording = true
+        audio.begin()
         queue.async {
             self.frames = []
             self.points = []
@@ -146,7 +205,9 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         queue.async {
             self.isRecording = false
             let idx = Resample.indices(times: self.times)
-            let clip = Clip(frames: idx.map { self.frames[$0] }, points: idx.map { self.points[$0] })
+            var clip = Clip(frames: idx.map { self.frames[$0] }, points: idx.map { self.points[$0] })
+            let heard = self.audio.end()
+            if self.micInput != nil { clip.audio = heard }
             self.frames = []
             self.points = []
             self.times = []
