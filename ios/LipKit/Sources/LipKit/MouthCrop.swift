@@ -39,6 +39,33 @@ public struct GrayImage: Sendable {
         pixels = out
     }
 
+    /// The image turned clockwise by `quarterTurns` quarter turns.
+    public func rotated(quarterTurns: Int) -> GrayImage {
+        let k = ((quarterTurns % 4) + 4) % 4
+        guard k != 0 else { return self }
+        let w = width, h = height
+        let (nw, nh) = k == 2 ? (w, h) : (h, w)
+        var out = [UInt8](repeating: 0, count: w * h)
+        pixels.withUnsafeBufferPointer { src in
+            out.withUnsafeMutableBufferPointer { dst in
+                for y in 0..<h {
+                    let row = y * w
+                    for x in 0..<w {
+                        // Where (x, y) lands after turning clockwise.
+                        let (nx, ny): (Int, Int)
+                        switch k {
+                        case 1: (nx, ny) = (h - 1 - y, x)
+                        case 2: (nx, ny) = (w - 1 - x, h - 1 - y)
+                        default: (nx, ny) = (y, w - 1 - x)
+                        }
+                        dst[ny * nw + nx] = src[row + x]
+                    }
+                }
+            }
+        }
+        return GrayImage(width: nw, height: nh, pixels: out)
+    }
+
     public enum ChannelOrder: Sendable {
         case rgb, bgra
         var offsets: (Int, Int, Int, Int) {

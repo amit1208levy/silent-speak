@@ -233,7 +233,9 @@ final class Coach: ObservableObject {
     /// phone. Recordings from before it were cut partly from wrong face
     /// points (some frames show the whole face instead of the mouth).
     static let faceCheckSince: Date = {
-        let key = "faceCheckSince"
+        // Renewed when frames started being turned upright (before, a frame
+        // on its side could swap the eyes and give a wrong crop).
+        let key = "faceCheckSince.upright"
         if let d = UserDefaults.standard.object(forKey: key) as? Date { return d }
         let now = Date()
         UserDefaults.standard.set(now, forKey: key)
