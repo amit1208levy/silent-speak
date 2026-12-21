@@ -99,7 +99,7 @@ func json<T: Decodable>(_ s: String?, _: T.Type) throws -> T {
     }
 }
 
-@Suite struct TrainingTests {
+@Suite(.serialized) struct TrainingTests {
     /// A toy alphabet whose letters each have their own feature pattern: a
     /// working trainer must learn to read it.
     @Test func learnsAToyAlphabet() {
@@ -131,6 +131,32 @@ func json<T: Decodable>(_ s: String?, _: T.Type) throws -> T {
         #expect(more.continued == true)
         #expect(calls.value > 0)
         #expect(next.evaluate(dev)!.cer <= before + 1e-9)
+    }
+
+    /// A 20-second clip (500 frames, the most a piece can have) makes a chain
+    /// of thousands of operations, and MLX's gradient recursed through all of
+    /// them: on a background thread's 512 KB stack the app crashed. On the
+    /// big-stack thread a training step on it must work.
+    @Test func trainsOnATwentySecondClip() {
+        var rng = SeededRandom(seed: 3)
+        let width = 8, frames = 500  // Encoder.maxFrames in the app
+        let values = (0..<frames * width).map { _ in Float.random(in: -1...1, using: &rng) }
+        let sample = Sample(features: Features(frames: frames, width: width, values: values),
+                            text: "שלום לכולם מה שלומכם היום")
+        let vocab = PersonalModel.buildVocab([sample.text])
+        let info = Compute.onBigStack {
+            Trainer.fit(train: [sample], dev: [], vocab: vocab, maxSeconds: 60, maxEpochs: 1, hiddenSize: 8).1
+        }
+        #expect(info.epochs >= 1)
+    }
+}
+
+@Suite struct BigStackTests {
+    @Test func returnsTheResultFromAnotherThread() {
+        let caller = Thread.current
+        let (value, elsewhere) = Compute.onBigStack { (21 * 2, Thread.current != caller) }
+        #expect(value == 42)
+        #expect(elsewhere)
     }
 }
 
