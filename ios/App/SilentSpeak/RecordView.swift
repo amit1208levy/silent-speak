@@ -782,9 +782,10 @@ struct VoiceRow: View {
     }
 }
 
-/// The script as a prompter: the line the reader is at, large and marked,
-/// scrolled to the top; the lines read, dimmed. It follows the reader as each
-/// piece is placed, a few seconds behind; while recording, a tap anywhere on
+/// The script as a prompter: the line the reader is at, large and marked
+/// (scrolled to the top when it opens; the person scrolls it after that);
+/// the lines read, dimmed. The mark follows the reader as each piece is
+/// placed, a few seconds behind; while recording, a tap anywhere on
 /// it moves on a line at once (only the mark: the pieces are still placed by
 /// their transcription). Otherwise a tap on a line moves there.
 struct ScriptPrompter: View {
@@ -823,8 +824,9 @@ struct ScriptPrompter: View {
             }
             .frame(height: 220)
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+            // Opens at the current line; after that the person scrolls the
+            // text themselves (it no longer follows the current line).
             .onAppear { proxy.scrollTo(current, anchor: .top) }
-            .onChange(of: current) { _, c in withAnimation { proxy.scrollTo(c, anchor: .top) } }
         }
     }
 }
