@@ -17,8 +17,16 @@ final class Transcriber: ObservableObject {
 
     enum Failure: Error { case missing }
 
-    /// Loads the model (once). The first time after an install, iOS prepares
-    /// it for this phone's chip, which can take a few minutes.
+    /// Runs on the GPU, not WhisperKit's default Neural Engine. Before its
+    /// first use after an install, iOS prepares a model for the unit that runs
+    /// it: for the Neural Engine this large model took many minutes, for the
+    /// GPU it takes seconds, and the GPU is fast enough for a few seconds of
+    /// speech.
+    static let compute = ModelComputeOptions(melCompute: .cpuOnly,
+                                             audioEncoderCompute: .cpuAndGPU,
+                                             textDecoderCompute: .cpuAndGPU)
+
+    /// Loads the model (once).
     @discardableResult
     func load() async throws -> WhisperKit {
         guard let folder = Self.folder else { throw Failure.missing }
@@ -26,8 +34,9 @@ final class Transcriber: ObservableObject {
             state = .loading
             task = Task.detached(priority: .userInitiated) {
                 let config = WhisperKitConfig(modelFolder: folder.path, tokenizerFolder: folder,
+                                              computeOptions: Transcriber.compute,
                                               verbose: false, logLevel: .error,
-                                              prewarm: true, load: true, download: false)
+                                              prewarm: false, load: true, download: false)
                 return try await WhisperKit(config)
             }
         }
