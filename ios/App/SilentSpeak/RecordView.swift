@@ -1,12 +1,15 @@
+import Combine
 import LipKit
 import SwiftUI
 import UIKit
 
 /// The one camera screen. Three modes:
 /// - Recording: a training sentence to say; saved for training.
-/// - Aloud: say anything, aloud; the phone transcribes it (Hebrew Whisper,
-///   on the phone), you correct the text, and the clip is saved for training
-///   with it. The sound is not kept.
+/// - Aloud: talk freely, aloud, for as long as you like; the speech is cut at
+///   its pauses into pieces of up to 20 s, each is transcribed (Hebrew
+///   Whisper, on the phone) while you go on talking, and at the end you
+///   correct the texts and the pieces are saved for training with them. The
+///   sound is not kept.
 /// - Test: say whatever you choose; the screen shows what the model read and
 ///   you mark it right or wrong. Only that verdict is kept (the chart of
 ///   progress is drawn from it); the clip is not.
@@ -44,8 +47,9 @@ struct RecordView: View {
     @State private var readingFor: String?
     /// The verdict given on the reading on screen (test mode), if any.
     @State private var verdict: Coach.Judgment?
-    /// A clip made aloud, waiting for its text to be checked.
-    @State private var draft: VoiceDraft?
+    /// The pieces of the aloud session, and whether their texts are being checked.
+    @StateObject private var talk = Talk()
+    @State private var reviewing = false
 
     var body: some View {
         ScrollView {
@@ -122,10 +126,11 @@ struct RecordView: View {
             armed = false
             camera.disableAudio()
         }
-        .sheet(item: $draft) { d in
-            VoiceSheet(draft: d, save: { saveDraft(d) }, discard: {
-                draft = nil
-                message = "ההקלטה נמחקה."
+        .sheet(isPresented: $reviewing) {
+            VoiceListSheet(talk: talk, save: saveTalk, discard: {
+                talk.drafts = []
+                reviewing = false
+                message = "ההקלטות נמחקו."
             })
         }
         .onAppear {
@@ -235,7 +240,7 @@ struct RecordView: View {
             }
             .font(.callout)
         case .voice:
-            Text("תגיד בקול מה שאתה רוצה, משפט קצר, ותזיז את השפתיים כרגיל. הטלפון יתמלל אותו, אתה תתקן אם צריך, וההקלטה תישמר לאימון עם הטקסט. הקול עצמו לא נשמר ולא יוצא מהטלפון.")
+            Text("דבר בקול על מה שאתה רוצה, כמה זמן שאתה רוצה, ותזיז את השפתיים כרגיל. הטלפון יחתוך את הדיבור בהפסקות לקטעים של עד 20 שניות ויתמלל כל קטע. בסוף תתקן את הטקסטים, והקטעים יישמרו לאימון. הקול עצמו לא נשמר ולא יוצא מהטלפון.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 70)
@@ -284,7 +289,10 @@ struct RecordView: View {
             }
             .font(.callout)
         } else if coach.model != nil {
-            Text("המודל צדק?").font(.headline)
+            // What the model wrote is what counts: reading anything is the aim.
+            // The closest sentence from the list only when there is no such text.
+            Text(reading?.free?.isEmpty == false ? "מה שהמודל כתב נכון, כל המשפט?" : "המשפט מהרשימה נכון?")
+                .font(.headline)
             HStack(spacing: 12) {
                 Button { verdict = coach.judge(right: true) } label: {
                     Label("צדק", systemImage: "checkmark")
@@ -338,12 +346,17 @@ struct RecordView: View {
                 Text("מעבד ברקע: \(coach.pending)").font(.footnote).foregroundStyle(.secondary)
             }
         }
+        if mode == .voice, camera.recording {
+            Text(talk.drafts.isEmpty ? "מקשיב… דבר, ועצור כשתסיים."
+                 : "מקשיב… \(talk.drafts.count) קטעים עד עכשיו. עצור כשתסיים.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
         if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary) }
     }
 
     private var canRecord: Bool {
         coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil)
-            && !(mode == .voice && camera.mic != .on) && draft == nil && camera.faceOK
+            && !(mode == .voice && camera.mic != .on) && !reviewing && camera.faceOK
     }
 
     /// The aloud mode: the microphone on, and the transcriber loading meanwhile.
@@ -419,20 +432,25 @@ struct RecordView: View {
         message = ""
         startedAt = Date()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        camera.startRecording()
+        if mode == .voice {
+            talk.drafts = []
+            camera.startRecording(pieces: { clip in addPiece(clip) })
+        } else {
+            camera.startRecording()
+        }
     }
 
     private func stop() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let m = mode
+        if m == .voice {
+            camera.stopTalking { endTalk() }
+            return
+        }
         // Stopped at once: nothing was said.
         if Date().timeIntervalSince(startedAt) < 0.3 {
             camera.stopRecording { _ in }
             message = "קצר מדי."
-            return
-        }
-        let m = mode
-        if m == .voice {
-            camera.stopRecording { clip in transcribe(clip) }
             return
         }
         let text: String? = m == .test ? nil : sentence
@@ -474,20 +492,17 @@ extension RecordView {
         return what + "ההקלטה לא נשמרה."
     }
 
-    /// A clip made aloud: the video is prepared and the sound transcribed at
-    /// the same time, and the sheet shows the text to check.
-    func transcribe(_ clip: Camera.Clip) {
+    /// A piece of the aloud session: its video is prepared and its sound
+    /// transcribed while the talk goes on.
+    func addPiece(_ clip: Camera.Clip) {
         let d = VoiceDraft()
-        draft = d
+        talk.drafts.append(d)
         let sound = clip.audio
         Task {
             do {
                 d.features = try await coach.prepare(clip)
             } catch {
-                // Nothing to save: say why, and close the sheet.
-                guard draft === d else { return }
-                draft = nil
-                message = Self.failure(error, text: nil)
+                d.failure = Self.failure(error, text: nil)
             }
         }
         Task {
@@ -499,104 +514,179 @@ extension RecordView {
             // Under a quarter of a second of sound, or near silence.
             let loud = sound.isEmpty ? 0 : sqrt(sound.reduce(0) { $0 + $1 * $1 } / Float(sound.count))
             guard sound.count >= Int(AudioTap.rate / 4), loud > 0.003 else {
-                d.note = "לא שמעתי קול. כתוב מה אמרת, או מחק ונסה שוב בקול."
+                d.note = "לא שמעתי קול. כתוב מה אמרת, או מחק."
                 return
             }
             do {
                 d.text = try await transcriber.transcribe(sound)
-                if d.text.isEmpty { d.note = "לא זיהיתי מילים. כתוב מה אמרת." }
+                if d.text.isEmpty { d.note = "לא זיהיתי מילים. כתוב מה אמרת, או מחק." }
             } catch {
                 d.note = "התמלול לא הצליח. כתוב מה אמרת."
             }
         }
     }
 
-    func saveDraft(_ d: VoiceDraft) {
-        let text = d.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let f = d.features, Coach.textProblem(text) == nil else { return }
-        draft = nil
-        do {
-            last = try coach.save(text: text, features: f)
-            message = "נשמרה: \(text) (\(coach.trainEntries.count) הקלטות אימון)."
-        } catch {
-            message = "ההקלטה לא נשמרה."
+    /// The talk ended: its pieces' texts to check, if any.
+    func endTalk() {
+        if talk.drafts.isEmpty {
+            message = "לא שמעתי דיבור. דבר בקול, ונסה שוב."
+        } else {
+            reviewing = true
+        }
+    }
+
+    /// Saves every piece kept, each with its text as corrected.
+    func saveTalk() {
+        let ready = talk.drafts.filter { $0.failure == nil }
+        guard talk.canSave else { return }
+        var saved = 0
+        for d in ready {
+            guard let f = d.features else { continue }
+            let text = d.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let entry = try? coach.save(text: text, features: f) {
+                last = entry
+                saved += 1
+            }
+        }
+        reviewing = false
+        talk.drafts = []
+        message = saved == ready.count
+            ? "נשמרו \(saved) קטעים (\(coach.trainEntries.count) הקלטות אימון)."
+            : "נשמרו \(saved) מתוך \(ready.count) קטעים."
+    }
+}
+
+/// The pieces of one aloud session, until they are saved or thrown away.
+@MainActor
+final class Talk: ObservableObject {
+    @Published var drafts: [VoiceDraft] = [] { didSet { watch() } }
+    /// A change in any piece is a change here (for the save button).
+    private var watching: [AnyCancellable] = []
+
+    private func watch() {
+        watching = drafts.map { d in
+            d.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        }
+    }
+
+    /// Every piece that can be saved is ready, with a text that can be saved,
+    /// and at least one is.
+    var canSave: Bool {
+        let kept = drafts.filter { $0.failure == nil }
+        return !kept.isEmpty && kept.allSatisfy {
+            !$0.transcribing && $0.features != nil && Coach.textProblem($0.text) == nil
         }
     }
 }
 
-/// A clip made aloud, until it is saved or thrown away.
+/// A piece said aloud, until it is saved or thrown away.
 @MainActor
 final class VoiceDraft: ObservableObject, Identifiable {
     @Published var text = ""
     @Published var transcribing = true
     /// Something to tell about the transcription (no sound, failed).
     @Published var note: String?
-    /// The clip, ready to save (nil while it is being prepared).
+    /// The piece, ready to save (nil while it is being prepared).
     @Published var features: Features?
+    /// Why the piece cannot be saved (the mouth was not seen well, …).
+    @Published var failure: String?
 }
 
-/// The text of a clip made aloud, to correct before it is saved: the model
-/// learns exactly this text for these lip movements.
-struct VoiceSheet: View {
-    @ObservedObject var draft: VoiceDraft
+/// The texts of an aloud session's pieces, to correct before they are saved:
+/// the model learns exactly these texts for these lip movements.
+struct VoiceListSheet: View {
+    @ObservedObject var talk: Talk
     let save: () -> Void
     let discard: () -> Void
     @EnvironmentObject var transcriber: Transcriber
-
-    private var problem: String? {
-        draft.transcribing ? nil : Coach.textProblem(draft.text)
-    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    if draft.transcribing {
+                    Text("תקן כל מילה שלא נכונה: המודל ילמד את הטקסט הזה בדיוק. מספרים כתוב במילים. קטע שלא יצא טוב, מחק.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if transcriber.state == .loading {
                         HStack(spacing: 8) {
                             ProgressView()
-                            Text(transcriber.state == .loading
-                                 ? "טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת עד דקה."
-                                 : "מתמלל…")
-                                .foregroundStyle(.secondary)
+                            Text("טוען את מודל התמלול…").foregroundStyle(.secondary)
                         }
-                    }
-                    TextField("מה אמרת", text: $draft.text, axis: .vertical)
-                        .font(.title3)
-                        .lineLimit(1...5)
-                        .disabled(draft.transcribing)
-                } header: {
-                    Text("מה אמרת")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let note = draft.note { Text(note).foregroundStyle(.orange) }
-                        if let problem, !draft.text.isEmpty { Text(problem).foregroundStyle(.orange) }
-                        Text("תקן כל מילה שלא נכונה: המודל ילמד את הטקסט הזה בדיוק. מספרים כתוב במילים.")
                     }
                 }
-                if draft.features == nil {
-                    Section {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("מכין את הווידאו…").foregroundStyle(.secondary)
+                Section {
+                    ForEach(Array(talk.drafts.enumerated()), id: \.element.id) { i, d in
+                        VoiceRow(number: i + 1, draft: d) {
+                            talk.drafts.removeAll { $0 === d }
                         }
                     }
+                    .onDelete { talk.drafts.remove(atOffsets: $0) }
                 }
             }
             .navigationTitle("בדוק לפני שמירה")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("מחק", role: .destructive, action: discard)
+                    Button("מחק הכל", role: .destructive, action: discard)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("שמור", action: save)
                         .bold()
-                        .disabled(draft.transcribing || draft.features == nil || problem != nil)
+                        .disabled(!talk.canSave)
                 }
             }
         }
         .interactiveDismissDisabled()
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
+    }
+}
+
+/// One piece: its text to correct, or why it cannot be saved.
+struct VoiceRow: View {
+    let number: Int
+    @ObservedObject var draft: VoiceDraft
+    let delete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("קטע \(number)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("מחק", role: .destructive, action: delete)
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+            }
+            content
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let failure = draft.failure {
+            Label(failure, systemImage: "xmark.circle")
+                .foregroundStyle(.secondary)
+            Text("הקטע הזה לא יישמר.").font(.footnote).foregroundStyle(.secondary)
+        } else {
+            if draft.transcribing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("מתמלל…").foregroundStyle(.secondary)
+                }
+            }
+            TextField("מה אמרת", text: $draft.text, axis: .vertical)
+                .font(.title3)
+                .lineLimit(1...6)
+                .disabled(draft.transcribing)
+            if let note = draft.note { Text(note).font(.footnote).foregroundStyle(.orange) }
+            if !draft.transcribing, !draft.text.isEmpty, let problem = Coach.textProblem(draft.text) {
+                Text(problem).font(.footnote).foregroundStyle(.orange)
+            }
+            if draft.features == nil {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("מכין את הווידאו…").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }
 

@@ -23,11 +23,15 @@ training on the held-back recordings, with a word model that has not seen
 their sentences. The chart and the Training tab show its word error rate on
 the test recordings ("שגיאות בתמלול חופשי").
 
-The Aloud mode ("בקול") records any sentence the person chooses, said aloud:
-the microphone is on in this mode only, the phone transcribes the sound with
-ivrit.ai's Hebrew Whisper (large-v3-turbo, Apache-2.0) through WhisperKit,
-the person corrects the text on a sheet, and the clip is saved for training
-with it. The sound is never written anywhere and never leaves the phone; the
+The Aloud mode ("בקול") records free talk, said aloud, for as long as the
+person likes (up to ten minutes): the microphone is on in this mode only, the
+talk is cut at its pauses into pieces of up to 20 s (`LipKit/SpeechCuts.swift`,
+from the loudness of the sound; the reading model takes at most 500 frames),
+each piece is transcribed while the talk goes on, with ivrit.ai's Hebrew
+Whisper (large-v3-turbo, Apache-2.0) through WhisperKit, on the GPU, and at
+the end the person corrects the texts on a sheet (or deletes a piece) and the
+pieces are saved for training with them. Only the piece still being said is
+held in memory. The sound is never written anywhere and never leaves the phone; the
 model is in the app (nothing is downloaded). Numbers are written in words,
 and only Hebrew letters are accepted, so that the personal model's letters
 stay the same.
