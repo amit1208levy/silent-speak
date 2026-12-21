@@ -31,7 +31,15 @@ each piece is transcribed while the talk goes on, with ivrit.ai's Hebrew
 Whisper (large-v3-turbo, Apache-2.0) through WhisperKit, on the GPU, and at
 the end the person corrects the texts on a sheet (or deletes a piece) and the
 pieces are saved for training with them. Only the piece still being said is
-held in memory. The sound is never written anywhere and never leaves the phone; the
+held in memory.
+
+The Script mode ("תסריט") is the same, with a long text the person pastes and
+reads aloud from a prompter: each piece's transcription is used only to find
+where in the text it was read (`LipKit/ScriptAlign.swift`, a word alignment
+that tolerates spelling differences and a missed or extra word, near where the
+reader is), and the piece is saved with the text's own words. A piece not
+found in the text keeps its transcription, marked to check. The text stays on
+the phone. The sound is never written anywhere and never leaves the phone; the
 model is in the app (nothing is downloaded). Numbers are written in words,
 and only Hebrew letters are accepted, so that the personal model's letters
 stay the same.
