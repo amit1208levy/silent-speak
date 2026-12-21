@@ -272,8 +272,11 @@ struct RecordView: View {
                 Button("הוסף טקסט") { editingScript = true }
                     .buttonStyle(.borderedProminent)
             } else {
-                ScriptPrompter(script: script, position: $scriptPos)
-                    .disabled(camera.recording)
+                ScriptPrompter(script: script, position: $scriptPos, recording: camera.recording)
+                if camera.recording {
+                    Text("סיימת שורה? הקש על הטקסט כדי לעבור לשורה הבאה.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 HStack {
                     Button("ערוך טקסט") { editingScript = true }
                     Spacer()
@@ -600,7 +603,8 @@ extension RecordView {
         d.note = nil
         talk.at = m.end
         talk.lastEnd = m.end
-        scriptPos = m.end
+        // Never back: the reader may have moved it on by hand meanwhile.
+        scriptPos = max(scriptPos, m.end)
     }
 
     /// The talk ended: its pieces' texts to check, if any.
@@ -779,10 +783,18 @@ struct VoiceRow: View {
 }
 
 /// The script as a prompter: the line the reader is at, large and marked,
-/// scrolled to the top; the lines read, dimmed. A tap on a line moves there.
+/// scrolled to the top; the lines read, dimmed. It follows the reader as each
+/// piece is placed, a few seconds behind; while recording, a tap anywhere on
+/// it moves on a line at once (only the mark: the pieces are still placed by
+/// their transcription). Otherwise a tap on a line moves there.
 struct ScriptPrompter: View {
     let script: Script
     @Binding var position: Int
+    var recording = false
+
+    private func next(after line: Int) {
+        position = line + 1 < script.lines.count ? script.lines[line + 1].words.lowerBound : script.words.count
+    }
 
     var body: some View {
         let current = script.line(of: position) ?? 0
@@ -799,7 +811,9 @@ struct ScriptPrompter: View {
                             .background(i == current && !done ? Color.accentColor.opacity(0.15) : .clear,
                                         in: RoundedRectangle(cornerRadius: 8))
                             .contentShape(Rectangle())
-                            .onTapGesture { position = line.words.lowerBound }
+                            .onTapGesture {
+                                if recording { next(after: current) } else { position = line.words.lowerBound }
+                            }
                             .id(i)
                     }
                     if done {
