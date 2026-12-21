@@ -10,6 +10,10 @@ import UIKit
 ///   Whisper, on the phone) while you go on talking, and at the end you
 ///   correct the texts and the pieces are saved for training with them. The
 ///   sound is not kept.
+/// - Script: read a long text aloud from a prompter; as in Aloud, but each
+///   piece's transcription only finds where in the text it was read, and the
+///   piece is saved with the text's own words (exact, whatever the
+///   transcription got wrong).
 /// - Test: say whatever you choose; the screen shows what the model read and
 ///   you mark it right or wrong. Only that verdict is kept (the chart of
 ///   progress is drawn from it); the clip is not.
@@ -18,8 +22,10 @@ import UIKit
 /// appears at once and the clip is processed in the background.
 struct RecordView: View {
     enum Mode: String, CaseIterable, Identifiable {
-        case train = "הקלטה", voice = "בקול", test = "מבחן"
+        case train = "הקלטה", voice = "בקול", script = "תסריט", test = "מבחן"
         var id: Self { self }
+        /// Said aloud, with the microphone on.
+        var aloud: Bool { self == .voice || self == .script }
     }
 
     @EnvironmentObject var coach: Coach
@@ -50,6 +56,11 @@ struct RecordView: View {
     /// The pieces of the aloud session, and whether their texts are being checked.
     @StateObject private var talk = Talk()
     @State private var reviewing = false
+    /// The script mode's text (kept on the phone) and where the reader is in it.
+    @AppStorage("script.text") private var scriptText = ""
+    @AppStorage("script.pos") private var scriptPos = 0
+    @State private var script = Script(text: "")
+    @State private var editingScript = false
 
     var body: some View {
         ScrollView {
@@ -88,7 +99,7 @@ struct RecordView: View {
                     .padding(10)
                 }
                 .overlay {
-                    if camera.state == .denied || (mode == .voice && camera.mic == .denied) {
+                    if camera.state == .denied || (mode.aloud && camera.mic == .denied) {
                         Text(camera.state == .denied ? "אין גישה למצלמה. אפשר לתת אותה בהגדרות ← Silent Speak."
                              : "אין גישה למיקרופון. אפשר לתת אותה בהגדרות ← Silent Speak.")
                             .multilineTextAlignment(.center).padding()
@@ -134,7 +145,8 @@ struct RecordView: View {
             })
         }
         .onAppear {
-            if mode == .voice { voiceOn() }
+            if mode.aloud { voiceOn() }
+            script = Script(text: scriptText)
             camera.showMouth = showMouth
             camera.showPoints = showPoints
             if sentence.isEmpty, mode == .train { sentence = coach.prompt(test: false) }
@@ -148,8 +160,14 @@ struct RecordView: View {
             last = nil
             verdict = nil
             sentence = m == .train ? coach.prompt(test: false) : ""
-            if m == .voice { voiceOn() } else { camera.disableAudio() }
+            if m.aloud { voiceOn() } else { camera.disableAudio() }
         }
+        .onChange(of: scriptText) { _, t in
+            script = Script(text: t)
+            // A fix in the text keeps the place (about); a new text starts over.
+            scriptPos = min(scriptPos, script.words.count)
+        }
+        .sheet(isPresented: $editingScript) { ScriptEditor(text: $scriptText) }
     }
 
     private var faceLabel: String {
@@ -244,33 +262,63 @@ struct RecordView: View {
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 70)
-            if !Transcriber.isBundled {
-                Text("בגרסה הזו אין מודל תמלול: תכתוב בעצמך מה אמרת.")
-                    .font(.footnote).foregroundStyle(.orange)
-            } else if transcriber.state == .loading {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת עד דקה.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            } else if transcriber.state == .failed {
-                Button("לא הצלחתי לטעון את מודל התמלול. לנסות שוב") { Task { try? await transcriber.load() } }
-                    .font(.footnote)
-            }
-            if let last {
-                Button("מחק את האחרונה", role: .destructive) {
-                    coach.delete(last)
-                    self.last = nil
-                    message = "נמחקה: \(last.text)"
+            transcriberStatus
+            deleteLast
+        case .script:
+            if script.words.isEmpty {
+                Text("הדבק טקסט ארוך ותקריא אותו בקול מול המצלמה. הטלפון יתמלל כל קטע רק כדי למצוא איפה אתה בטקסט, וישמור את הקטע עם המילים המדויקות מהטקסט. הקול עצמו לא נשמר ולא יוצא מהטלפון.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("הוסף טקסט") { editingScript = true }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                ScriptPrompter(script: script, position: $scriptPos)
+                    .disabled(camera.recording)
+                HStack {
+                    Button("ערוך טקסט") { editingScript = true }
+                    Spacer()
+                    Button("מההתחלה") { scriptPos = 0 }
                 }
                 .font(.callout)
                 .disabled(camera.recording)
             }
+            transcriberStatus
+            deleteLast
         case .test:
             Text("תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, במילים מהמילון העברי, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 70)
+        }
+    }
+
+    /// The transcriber: missing, loading, or failed to load.
+    @ViewBuilder private var transcriberStatus: some View {
+        if !Transcriber.isBundled {
+            Text(mode == .script ? "בגרסה הזו אין מודל תמלול, אז הטלפון לא יכול למצוא איפה אתה בטקסט: תכתוב בעצמך מה אמרת."
+                 : "בגרסה הזו אין מודל תמלול: תכתוב בעצמך מה אמרת.")
+                .font(.footnote).foregroundStyle(.orange)
+        } else if transcriber.state == .loading {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת עד דקה.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        } else if transcriber.state == .failed {
+            Button("לא הצלחתי לטעון את מודל התמלול. לנסות שוב") { Task { try? await transcriber.load() } }
+                .font(.footnote)
+        }
+    }
+
+    @ViewBuilder private var deleteLast: some View {
+        if let last {
+            Button("מחק את האחרונה", role: .destructive) {
+                coach.delete(last)
+                self.last = nil
+                message = "נמחקה: \(last.text)"
+            }
+            .font(.callout)
+            .disabled(camera.recording)
         }
     }
 
@@ -346,7 +394,7 @@ struct RecordView: View {
                 Text("מעבד ברקע: \(coach.pending)").font(.footnote).foregroundStyle(.secondary)
             }
         }
-        if mode == .voice, camera.recording {
+        if mode.aloud, camera.recording {
             Text(talk.drafts.isEmpty ? "מקשיב… דבר, ועצור כשתסיים."
                  : "מקשיב… \(talk.drafts.count) קטעים עד עכשיו. עצור כשתסיים.")
                 .font(.callout).foregroundStyle(.secondary)
@@ -356,7 +404,8 @@ struct RecordView: View {
 
     private var canRecord: Bool {
         coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil)
-            && !(mode == .voice && camera.mic != .on) && !reviewing && camera.faceOK
+            && !(mode.aloud && camera.mic != .on) && !reviewing && camera.faceOK
+            && !(mode == .script && script.words.isEmpty)
     }
 
     /// The aloud mode: the microphone on, and the transcriber loading meanwhile.
@@ -432,8 +481,11 @@ struct RecordView: View {
         message = ""
         startedAt = Date()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if mode == .voice {
+        if mode.aloud {
             talk.drafts = []
+            talk.script = mode == .script ? script : nil
+            talk.at = scriptPos
+            talk.lastEnd = nil
             camera.startRecording(pieces: { clip in addPiece(clip) })
         } else {
             camera.startRecording()
@@ -443,7 +495,7 @@ struct RecordView: View {
     private func stop() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         let m = mode
-        if m == .voice {
+        if m.aloud {
             camera.stopTalking { endTalk() }
             return
         }
@@ -523,7 +575,30 @@ extension RecordView {
             } catch {
                 d.note = "התמלול לא הצליח. כתוב מה אמרת."
             }
+            if let s = talk.script { place(d, in: s) }
         }
+    }
+
+    /// The script mode: finds where in the text the piece was read and puts
+    /// the text's own words in place of the transcription. Pieces come in the
+    /// order they were said, so a piece that starts a word or two from where
+    /// the last one ended starts right there (the transcription may have
+    /// missed or added a word at the edge).
+    func place(_ d: VoiceDraft, in s: Script) {
+        let heard = TextNorm.normalize(d.text).split(separator: " ").map(String.init)
+        guard let m = ScriptAlign.locate(heard, in: s.words, from: talk.at) else {
+            talk.lastEnd = nil
+            if !heard.isEmpty { d.note = "לא מצאתי את הקטע בטקסט: זה התמלול, בדוק אותו." }
+            return
+        }
+        var start = m.start
+        if let prev = talk.lastEnd, abs(start - prev) <= 2, prev < m.end { start = prev }
+        d.text = s.words[start..<m.end].joined(separator: " ")
+        d.fromScript = true
+        d.note = nil
+        talk.at = m.end
+        talk.lastEnd = m.end
+        scriptPos = m.end
     }
 
     /// The talk ended: its pieces' texts to check, if any.
@@ -560,6 +635,11 @@ extension RecordView {
 @MainActor
 final class Talk: ObservableObject {
     @Published var drafts: [VoiceDraft] = [] { didSet { watch() } }
+    /// The script mode: the text, where in it the next piece is looked for,
+    /// and where the last piece placed ended.
+    var script: Script?
+    var at = 0
+    var lastEnd: Int?
     /// A change in any piece is a change here (for the save button).
     private var watching: [AnyCancellable] = []
 
@@ -590,6 +670,8 @@ final class VoiceDraft: ObservableObject, Identifiable {
     @Published var features: Features?
     /// Why the piece cannot be saved (the mouth was not seen well, …).
     @Published var failure: String?
+    /// The text is the script's own words.
+    @Published var fromScript = false
 }
 
 /// The texts of an aloud session's pieces, to correct before they are saved:
@@ -676,6 +758,9 @@ struct VoiceRow: View {
                 .font(.title3)
                 .lineLimit(1...6)
                 .disabled(draft.transcribing)
+            if draft.fromScript {
+                Label("מהטקסט", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green)
+            }
             if let note = draft.note { Text(note).font(.footnote).foregroundStyle(.orange) }
             if !draft.transcribing, !draft.text.isEmpty, let problem = Coach.textProblem(draft.text) {
                 Text(problem).font(.footnote).foregroundStyle(.orange)
@@ -686,6 +771,85 @@ struct VoiceRow: View {
                     Text("מכין את הווידאו…").font(.footnote).foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+}
+
+/// The script as a prompter: the line the reader is at, large and marked,
+/// scrolled to the top; the lines read, dimmed. A tap on a line moves there.
+struct ScriptPrompter: View {
+    let script: Script
+    @Binding var position: Int
+
+    var body: some View {
+        let current = script.line(of: position) ?? 0
+        let done = position >= script.words.count
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(script.lines.enumerated()), id: \.offset) { i, line in
+                        Text(line.text)
+                            .font(i == current && !done ? .title3.bold() : .title3)
+                            .foregroundStyle(i < current || done ? .secondary : .primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(6)
+                            .background(i == current && !done ? Color.accentColor.opacity(0.15) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                            .onTapGesture { position = line.words.lowerBound }
+                            .id(i)
+                    }
+                    if done {
+                        Text("סיימת את הטקסט.").font(.callout).foregroundStyle(.green)
+                    }
+                }
+            }
+            .frame(height: 220)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+            .onAppear { proxy.scrollTo(current, anchor: .top) }
+            .onChange(of: current) { _, c in withAnimation { proxy.scrollTo(c, anchor: .top) } }
+        }
+    }
+}
+
+/// The script's text, pasted or typed. It stays on the phone.
+struct ScriptEditor: View {
+    @Binding var text: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+
+    var body: some View {
+        let problems = Script(text: draft).problems
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $draft)
+                        .frame(minHeight: 280)
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !problems.isEmpty {
+                            Text("מילים שהמודל לא יכול ללמוד כמו שהן: \(problems.prefix(10).joined(separator: ", "))"
+                                 + (problems.count > 10 ? " ועוד" : "")
+                                 + ". כתוב מספרים במילים, ומילים בלועזית באותיות עבריות.")
+                                .foregroundStyle(.orange)
+                        }
+                        Text("טקסט ארוך, כמו פרק מספר או כתבה. שורות נגמרות בנקודה או בירידת שורה. הטקסט נשמר רק בטלפון.")
+                    }
+                }
+            }
+            .navigationTitle("טקסט להקראה")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("שמור") {
+                        text = draft
+                        dismiss()
+                    }
+                    .bold()
+                }
+            }
+            .onAppear { draft = text }
         }
     }
 }

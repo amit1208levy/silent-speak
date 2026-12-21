@@ -515,3 +515,47 @@ private final class Counter: @unchecked Sendable {
         #expect(last != nil && abs(last!.start - 0.2) < 0.03 && abs(last!.end - 2.2) < 0.03)
     }
 }
+
+@Suite struct ScriptAlignTests {
+    let script = Script(text: """
+        שלום לכולם, היום אני רוצה לספר לכם על הטיול שלנו.
+        יצאנו מוקדם בבוקר עם אימא ואבא!
+        בדרך עצרנו לאכול ארוחת בוקר טעימה. אחר כך המשכנו לים.
+        בים שחינו הרבה, ואחר כך המשכנו לים המלח.
+        """)
+
+    func words(_ s: String) -> [String] { TextNorm.normalize(s).split(separator: " ").map(String.init) }
+    func text(_ m: ScriptAlign.Match?) -> String? { m.map { script.words[$0.start..<$0.end].joined(separator: " ") } }
+
+    @Test func linesAndProblems() {
+        #expect(script.lines.count == 5)
+        #expect(script.lines[1].text == "יצאנו מוקדם בבוקר עם אימא ואבא!")
+        #expect(script.line(of: script.lines[2].words.lowerBound) == 2)
+        #expect(Script(text: "יש לי 3 כלבים and a cat").problems == ["3", "and", "a", "cat"])
+        #expect(script.problems.isEmpty)
+    }
+
+    @Test func findsTheExactStretch() {
+        let m = ScriptAlign.locate(words("יצאנו מוקדם בבוקר עם אימא ואבא"), in: script.words, from: 0)
+        #expect(text(m) == "יצאנו מוקדם בבוקר עם אימא ואבא")
+        #expect(m?.cost == 0)
+    }
+
+    @Test func theScriptsWordsWinOverTheTranscriptions() {
+        // Spelt otherwise, a word missed and one too many: still the script's stretch.
+        let m = ScriptAlign.locate(words("יצאנו מוקדם עם אמא ואבא שלי"), in: script.words, from: 9)
+        #expect(text(m) == "יצאנו מוקדם בבוקר עם אימא ואבא")
+    }
+
+    @Test func aRepeatedPhraseIsTheOneNearWhereTheReaderIs() {
+        let after = script.lines[4].words.lowerBound
+        let m = ScriptAlign.locate(words("ואחר כך המשכנו לים"), in: script.words, from: after + 3)
+        #expect(m != nil && m!.start > after)
+        let early = ScriptAlign.locate(words("אחר כך המשכנו לים"), in: script.words, from: script.lines[2].words.lowerBound)
+        #expect(early != nil && early!.start < after)
+    }
+
+    @Test func somethingElseIsNotFound() {
+        #expect(ScriptAlign.locate(words("מחר יהיה גשם חזק בצפון הארץ"), in: script.words, from: 0) == nil)
+    }
+}
