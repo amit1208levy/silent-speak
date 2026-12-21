@@ -17,14 +17,17 @@ final class Transcriber: ObservableObject {
 
     enum Failure: Error { case missing }
 
-    /// Runs on the GPU, not WhisperKit's default Neural Engine. Before its
-    /// first use after an install, iOS prepares a model for the unit that runs
-    /// it: for the Neural Engine this large model took many minutes, for the
-    /// GPU it takes seconds, and the GPU is fast enough for a few seconds of
-    /// speech.
+    /// Runs on the CPU. Not the Neural Engine (WhisperKit's default): before
+    /// its first use after each install, iOS prepares a model for the
+    /// Neural Engine, and for this large model that took many minutes. Not
+    /// the GPU either: there Core ML runs the model through Metal's graph
+    /// framework, which sometimes ended the whole app in the middle of a
+    /// transcription (TestFlight crash report, build 86: an abort inside
+    /// MetalPerformanceShadersGraph on Core ML's own queue). The CPU is
+    /// slower but needs no preparing and has not failed.
     static let compute = ModelComputeOptions(melCompute: .cpuOnly,
-                                             audioEncoderCompute: .cpuAndGPU,
-                                             textDecoderCompute: .cpuAndGPU)
+                                             audioEncoderCompute: .cpuOnly,
+                                             textDecoderCompute: .cpuOnly)
 
     /// Loads the model (once).
     @discardableResult
