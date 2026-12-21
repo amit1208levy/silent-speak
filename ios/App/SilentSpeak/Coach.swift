@@ -631,9 +631,14 @@ final class Coach: ObservableObject {
                     wordModels[m.vocab] = w
                     words = w
                 }
-                let e = away.isSet ? Device.withDefaultDevice(.cpu) { m.evaluate(samples, candidates: cands, words: words) }
-                                   : m.evaluate(samples, candidates: cands, words: words)
-                if let e { scores[i] = e }
+                // An MLX error (iOS refusing GPU work as the app leaves the
+                // screen) loses this version's new score, not the app.
+                let failed = Diagnostics.Message()
+                let e = withErrorHandler({ failed.set($0) }) {
+                    away.isSet ? Device.withDefaultDevice(.cpu) { m.evaluate(samples, candidates: cands, words: words) }
+                               : m.evaluate(samples, candidates: cands, words: words)
+                }
+                if let e, failed.value == nil { scores[i] = e }
             }
             await MainActor.run {
                 guard let self else { return }

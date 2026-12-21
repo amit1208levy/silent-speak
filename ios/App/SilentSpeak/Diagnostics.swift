@@ -56,17 +56,26 @@ enum Diagnostics {
     /// Keeps MLX's buffer cache small: by default it may grow to what the GPU
     /// allows, which on a phone can be more than iOS lets one app use.
     static func setUp() {
+        // An MLX error outside a guarded piece of work (see guarded) would
+        // otherwise end the app: MLX's default handler stops it. Keep the
+        // message for the next launch's report instead; the work that hit
+        // it gives a wrong or empty result, which is better than a crash.
+        setErrorHandler({ message, _ in
+            CrashWatch.shared.mlxError(message.map { String(cString: $0) } ?? "?")
+        })
         Memory.cacheLimit = 64 << 20
         let available = os_proc_available_memory()
         if available > 0 { Memory.memoryLimit = Int(Double(available) * 0.6) }
     }
 
     static func begin(_ what: String) {
+        CrashWatch.shared.doing(what)
         save(Run(what: what, started: Date(), stage: "מתחיל", running: true, error: nil,
                  memoryMB: 0, peakMB: 0, availableMB: 0, device: deviceName, seconds: 0))
     }
 
     static func stage(_ stage: String) {
+        CrashWatch.shared.doing("אימון: \(stage)")
         update { $0.stage = stage }
     }
 
@@ -75,6 +84,7 @@ enum Diagnostics {
     }
 
     static func end() {
+        CrashWatch.shared.doing("האימון הסתיים")
         update { $0.running = false }
     }
 

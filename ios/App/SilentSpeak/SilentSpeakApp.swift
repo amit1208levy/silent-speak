@@ -7,7 +7,13 @@ struct SilentSpeakApp: App {
     @StateObject private var camera = Camera()
     @StateObject private var transcriber = Transcriber()
     @Environment(\.scenePhase) private var phase
-    @State private var problem = Diagnostics.problem()
+    /// What is known about the last time, if the app stopped in the middle.
+    @State private var report = SilentSpeakApp.lastTime()
+
+    static func lastTime() -> String? {
+        let parts = [Diagnostics.problem().map(Diagnostics.describe), CrashWatch.shared.start()].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
 
     init() {
         Diagnostics.setUp()
@@ -29,17 +35,18 @@ struct SilentSpeakApp: App {
                 // iOS ends an iPhone app that uses the GPU in the background.
                 coach.moved(active: p == .active, background: p == .background)
             }
+            .onChange(of: phase, initial: true) { _, p in CrashWatch.shared.front(p == .active) }
             .task { try? await coach.loadEncoder() }
             .alert("האפליקציה נסגרה באמצע בפעם הקודמת", isPresented: Binding(
-                get: { problem != nil }, set: { if !$0 { problem = nil } })
+                get: { report != nil }, set: { if !$0 { report = nil } })
             ) {
                 Button("העתק") {
-                    if let problem { UIPasteboard.general.string = Diagnostics.describe(problem) }
+                    if let report { UIPasteboard.general.string = report }
                     Diagnostics.clear()
                 }
                 Button("סגור", role: .cancel) { Diagnostics.clear() }
             } message: {
-                Text(problem.map(Diagnostics.describe) ?? "")
+                Text((report ?? "") + "\n\nאפשר להעתיק ולשלוח את זה כדי למצוא את הסיבה.")
             }
         }
     }
