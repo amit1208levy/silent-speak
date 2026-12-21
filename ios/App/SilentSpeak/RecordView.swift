@@ -289,7 +289,10 @@ struct RecordView: View {
             }
             .font(.callout)
         } else if coach.model != nil {
-            Text("המודל צדק?").font(.headline)
+            // What the model wrote is what counts: reading anything is the aim.
+            // The closest sentence from the list only when there is no such text.
+            Text(reading?.free?.isEmpty == false ? "מה שהמודל כתב נכון, כל המשפט?" : "המשפט מהרשימה נכון?")
+                .font(.headline)
             HStack(spacing: 12) {
                 Button { verdict = coach.judge(right: true) } label: {
                     Label("צדק", systemImage: "checkmark")
