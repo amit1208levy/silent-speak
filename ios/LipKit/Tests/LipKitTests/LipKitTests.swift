@@ -445,3 +445,73 @@ private final class Counter: @unchecked Sendable {
         #expect(back.freeWeights == FreeReadingWeights(weight: 0.4, bonus: 2))
     }
 }
+
+@Suite struct SpeechCutsTests {
+    /// Loudness windows for a script of (seconds, loud?) stretches over a room at `noise`.
+    func levels(_ script: [(Double, Bool)], noise: Float = 0.001, voice: Float = 0.1) -> [Float] {
+        script.flatMap { seconds, loud in
+            Array(repeating: loud ? voice : noise, count: Int((seconds / SpeechCuts.window).rounded()))
+        }
+    }
+
+    @Test func cutsAtPauses() {
+        var cuts = SpeechCuts()
+        cuts.hear(levels([(1, false), (2, true), (1, false), (3, true), (1, false)]), from: 100)
+        let pieces = cuts.take()
+        #expect(pieces.count == 2)
+        #expect(abs(pieces[0].start - 100.7) < 0.03 && abs(pieces[0].end - 103.3) < 0.03)
+        #expect(abs(pieces[1].start - 103.7) < 0.03 && abs(pieces[1].end - 107.3) < 0.03)
+        #expect(cuts.finish() == nil)
+    }
+
+    @Test func neverLongerThanTheLimitAndCutsAtAPauseInside() {
+        var cuts = SpeechCuts()
+        // 3 s of speech, a 0.3 s breath, again and again: no pause long enough to end a piece.
+        let script = Array(repeating: [(3.0, true), (0.3, false)], count: 10).flatMap { $0 }
+        cuts.hear(levels([(0.5, false)] + script), from: 0)
+        var pieces = cuts.take()
+        if let last = cuts.finish() { pieces.append(last) }
+        #expect(pieces.count >= 2)
+        for p in pieces { #expect(p.seconds <= cuts.maxSeconds + 1e-9) }
+        // Cut in a breath, not in a word.
+        let breaths = (0..<10).map { 0.5 + Double($0) * 3.3 + 3.0 }
+        #expect(breaths.contains { abs($0 + 0.15 - pieces[0].end) < 0.05 })
+        // Back to back, nothing lost.
+        for (a, b) in zip(pieces, pieces.dropFirst()) { #expect(b.start >= a.end && b.start - a.end < 0.35) }
+    }
+
+    @Test func endlessSpeechIsCutAtTheLimit() {
+        var cuts = SpeechCuts()
+        cuts.hear(levels([(25, true)], voice: 0.3), from: 0)
+        let pieces = cuts.take()
+        #expect(pieces.count == 1)
+        #expect(pieces[0].start == 0)
+        #expect(abs(pieces[0].seconds - cuts.maxSeconds) < 0.03)
+        let rest = cuts.finish()
+        #expect(rest != nil && abs(rest!.start - pieces[0].end) < 1e-9)
+    }
+
+    @Test func aClickIsNotSpeech() {
+        var cuts = SpeechCuts()
+        cuts.hear(levels([(1, false), (0.1, true), (2, false)]), from: 0)
+        #expect(cuts.take().isEmpty)
+        #expect(cuts.finish() == nil)
+    }
+
+    @Test func aNoisyRoomIsNotSpeech() {
+        var cuts = SpeechCuts()
+        // A fan at 0.02 throughout; speech at 0.2.
+        cuts.hear(levels([(3, false), (2, true), (2, false)], noise: 0.02, voice: 0.2), from: 0)
+        let pieces = cuts.take()
+        #expect(pieces.count == 1)
+        #expect(abs(pieces[0].start - 2.7) < 0.03 && abs(pieces[0].end - 5.3) < 0.03)
+    }
+
+    @Test func stoppingMidSentenceKeepsIt() {
+        var cuts = SpeechCuts()
+        cuts.hear(levels([(0.5, false), (1.5, true), (0.2, false)]), from: 0)
+        #expect(cuts.take().isEmpty)
+        let last = cuts.finish()
+        #expect(last != nil && abs(last!.start - 0.2) < 0.03 && abs(last!.end - 2.2) < 0.03)
+    }
+}

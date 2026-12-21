@@ -51,15 +51,25 @@ final class Transcriber: ObservableObject {
         }
     }
 
-    /// What was said, as text. `samples`: 16 kHz mono.
+    /// The last transcription asked for: each waits for the one before.
+    private var tail: Task<Void, Never>?
+
+    /// What was said, as text. `samples`: 16 kHz mono. One at a time, in the
+    /// order asked (the pieces of a long talk come in quick succession).
     func transcribe(_ samples: [Float]) async throws -> String {
-        let kit = try await load()
-        // Hebrew, always: this model's language detection is weakened.
-        let options = DecodingOptions(task: .transcribe, language: "he", temperature: 0,
-                                      usePrefillPrompt: true, detectLanguage: false,
-                                      skipSpecialTokens: true, withoutTimestamps: true)
-        let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
-        return results.map(\.text).joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let previous = tail
+        let job = Task { () async throws -> String in
+            await previous?.value
+            let kit = try await self.load()
+            // Hebrew, always: this model's language detection is weakened.
+            let options = DecodingOptions(task: .transcribe, language: "he", temperature: 0,
+                                          usePrefillPrompt: true, detectLanguage: false,
+                                          skipSpecialTokens: true, withoutTimestamps: true)
+            let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
+            return results.map(\.text).joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        tail = Task { _ = try? await job.value }
+        return try await job.value
     }
 }

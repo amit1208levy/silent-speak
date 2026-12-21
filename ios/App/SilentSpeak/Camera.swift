@@ -7,9 +7,10 @@ import Vision
 /// The front camera, upright and not mirrored. Every frame is checked for a
 /// face (to show whether the mouth is in view); while recording, the frame
 /// in grey and its four face points are kept. In the aloud mode only, the
-/// microphone is on too and the sound of a recording is kept until it is
-/// transcribed. Nothing leaves the phone and no video or sound is written
-/// anywhere.
+/// microphone is on too: the speech is cut at its pauses into pieces of up to
+/// 20 s, and each piece's frames and sound are handed over as soon as it ends
+/// (and then dropped here), to be transcribed. Nothing leaves the phone and no
+/// video or sound is written anywhere.
 final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     struct Clip {
         let frames: [GrayImage]
@@ -73,6 +74,9 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
 
     /// Longest recording: a sentence, not a speech (also caps the memory used).
     static let maxSeconds = 8.0
+    /// Longest aloud session (its pieces are cut as it goes, so memory stays
+    /// at one piece's frames).
+    static let maxTalkSeconds = 600.0
 
     private let queue = DispatchQueue(label: "camera.frames", qos: .userInitiated)
     // Touched only on `queue`.
@@ -84,6 +88,11 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     private var capped = false
     private var frameCount = 0
     private var finish: ((Clip) -> Void)?
+    // An aloud session (on `queue`): where the speech is cut, when it began,
+    // and who gets each piece.
+    private var cuts: SpeechCuts?
+    private var talkStart = Double.nan
+    private var onPiece: ((Clip) -> Void)?
 
     func start() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -187,7 +196,10 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         }
     }
 
-    func startRecording() {
+    /// Starts recording. With `pieces` (the aloud mode), the speech is cut at
+    /// its pauses and each piece goes to `pieces` as soon as it ends, until
+    /// stopTalking().
+    func startRecording(pieces: ((Clip) -> Void)? = nil) {
         guard !recording else { return }
         recording = true
         audio.begin()
@@ -196,8 +208,76 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             self.points = []
             self.times = []
             self.capped = false
+            self.cuts = pieces == nil ? nil : SpeechCuts()
+            self.onPiece = pieces
+            self.talkStart = .nan
             self.isRecording = true
         }
+    }
+
+    /// Ends an aloud session: what was still being said becomes its last
+    /// piece, handed over before `done`.
+    func stopTalking(_ done: @escaping () -> Void) {
+        queue.async {
+            self.isRecording = false
+            self.audio.flush()
+            self.listen()
+            if let last = self.cuts?.finish() { self.hand(last) }
+            _ = self.audio.end()
+            self.cuts = nil
+            self.onPiece = nil
+            self.frames = []
+            self.points = []
+            self.times = []
+            DispatchQueue.main.async {
+                self.recording = false
+                done()
+            }
+        }
+    }
+
+    // MARK: an aloud session (on `queue`)
+
+    private func talkFrame(_ gray: GrayImage, face: FacePoints?, at t: Double) {
+        if talkStart.isNaN { talkStart = t }
+        if t - talkStart > Self.maxTalkSeconds {
+            if !capped {
+                capped = true
+                DispatchQueue.main.async { self.autoStop?() }
+            }
+            return
+        }
+        frames.append(gray)
+        points.append(face)
+        times.append(t)
+        listen()
+        // Keep only what a piece may still need: the open one, or the last second.
+        let keep = (cuts?.openSince ?? t - 1) - 0.1
+        if let i = times.firstIndex(where: { $0 >= keep }), i > 0 {
+            frames.removeFirst(i)
+            points.removeFirst(i)
+            times.removeFirst(i)
+        }
+        audio.drop(before: keep - 0.5)
+    }
+
+    /// Hears the sound so far, and hands over each piece that it closes.
+    private func listen() {
+        if let heard = audio.takeLevels() { cuts?.hear(heard.levels, from: heard.start) }
+        for piece in cuts?.take() ?? [] { hand(piece) }
+    }
+
+    /// One piece's frames at 25 a second, and its sound.
+    private func hand(_ piece: SpeechCuts.Piece) {
+        guard let onPiece,
+              let a = times.firstIndex(where: { $0 >= piece.start }),
+              let b = times.lastIndex(where: { $0 <= piece.end }), b >= a
+        else { return }
+        let idx = Resample.indices(times: Array(times[a...b])).prefix(Encoder.maxFrames).map { $0 + a }
+        guard idx.count >= Encoder.minFrames else { return }
+        let clip = Clip(frames: idx.map { frames[$0] }, points: idx.map { points[$0] },
+                        audio: audio.slice(from: piece.start, to: piece.end))
+        DispatchQueue.main.async { onPiece(clip) }
     }
 
     /// Stops and hands over the clip, at 25 frames a second.
@@ -293,6 +373,10 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             }
         }
         guard isRecording else { return }
+        if cuts != nil {
+            talkFrame(gray, face: face, at: t)
+            return
+        }
         if let first = times.first, t - first > Self.maxSeconds {
             if !capped {
                 capped = true
