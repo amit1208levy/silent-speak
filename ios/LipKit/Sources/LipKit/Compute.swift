@@ -54,9 +54,41 @@ public enum Compute {
         }
     }
 
+    /// Runs body on a new thread with a large stack, and waits for it.
+    /// MLX builds a gradient by recursing through the whole computation, one
+    /// level per operation in a chain, and a GRU over a 20-second clip
+    /// chains thousands of them (each frame waits for the one before, in two
+    /// layers, and the CTC loss again). A background thread's stack (512 KB)
+    /// ran out: the app crashed while training on long clips. Only touched
+    /// pages of the stack use memory.
+    public static func onBigStack<R>(megabytes: Int = 256, _ body: @escaping () -> R) -> R {
+        let box = StackBox(body)
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            box.run()
+            done.signal()
+        }
+        thread.stackSize = megabytes << 20
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        done.wait()
+        return box.result!
+    }
+
     /// Whether an MLX error message is iOS refusing GPU work from the
     /// background (the work can be done again on the CPU).
     public static func isBackgroundRefusal(_ message: String) -> Bool {
         message.contains("BackgroundExecutionNotPermitted") || message.contains("GPU work from background")
+    }
+}
+
+/// Carries the work to the big-stack thread and its result back.
+private final class StackBox<R>: @unchecked Sendable {
+    private var body: (() -> R)?
+    var result: R?
+    init(_ body: @escaping () -> R) { self.body = body }
+    func run() {
+        result = body?()
+        body = nil
     }
 }

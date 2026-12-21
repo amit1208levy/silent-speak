@@ -532,7 +532,9 @@ final class Coach: ObservableObject {
               }
             }
             var mlxError = Diagnostics.Message()
-            var result = attempt(mlxError)
+            // On a thread with a big stack: see Compute.onBigStack.
+            let first = mlxError
+            var result = Compute.onBigStack { attempt(first) }
             // iOS refused GPU work because the app had just left the screen
             // (a piece of work that started a moment before): train again,
             // all on the CPU, in the same background task.
@@ -549,7 +551,7 @@ final class Coach: ObservableObject {
                 flag.set(false)
                 mlxError = Diagnostics.Message()
                 let again = mlxError
-                result = Device.withDefaultDevice(.cpu) { attempt(again) }
+                result = Compute.onBigStack { Device.withDefaultDevice(.cpu) { attempt(again) } }
             }
             let failure = mlxError.value
             Diagnostics.end()
