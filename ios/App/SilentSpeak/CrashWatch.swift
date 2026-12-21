@@ -22,6 +22,8 @@ final class CrashWatch: NSObject, MXMetricManagerSubscriber, @unchecked Sendable
         var availableMB = 0
         var at = Date()
         var build = CrashWatch.build
+        /// The last MLX error that no piece of work caught, if any.
+        var mlxError: String?
     }
 
     private let lock = NSLock()
@@ -44,10 +46,11 @@ final class CrashWatch: NSObject, MXMetricManagerSubscriber, @unchecked Sendable
     func start() -> String? {
         var parts: [String] = []
         if let url = Self.noteURL, let data = try? Data(contentsOf: url),
-           let last = try? JSONDecoder().decode(Note.self, from: data), last.inFront {
-            var line = "נסגרה כשהייתה פתוחה: \(last.doing)\n"
+           let last = try? JSONDecoder().decode(Note.self, from: data), last.inFront || last.mlxError != nil {
+            var line = (last.inFront ? "נסגרה כשהייתה פתוחה: " : "ברקע, אחרון: ") + "\(last.doing)\n"
                 + "זיכרון: \(last.memoryMB) MB (שיא \(last.peakMB) MB, נותר \(last.availableMB) MB), בילד \(last.build)"
-            if last.availableMB < 300 { line += "\nכנראה נגמר הזיכרון: iOS סוגר אפליקציה שמשתמשת ביותר מדי." }
+            if last.inFront, last.availableMB < 300 { line += "\nכנראה נגמר הזיכרון: iOS סוגר אפליקציה שמשתמשת ביותר מדי." }
+            if let e = last.mlxError { line += "\nשגיאת MLX: \(e)" }
             parts.append(line)
         }
         if let url = Self.crashesURL, let data = try? Data(contentsOf: url),
@@ -76,6 +79,13 @@ final class CrashWatch: NSObject, MXMetricManagerSubscriber, @unchecked Sendable
     /// What the app is doing now (in a few words).
     func doing(_ what: String) {
         lock.withLock { note.doing = what }
+        sample()
+    }
+
+    /// MLX reported an error that no piece of work caught (Diagnostics.setUp).
+    /// Called on whatever thread MLX was on; must not use MLX.
+    func mlxError(_ message: String) {
+        lock.withLock { note.mlxError = String(message.prefix(300)) }
         sample()
     }
 
