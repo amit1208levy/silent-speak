@@ -14,6 +14,10 @@ on:
       frames:
         description: "How many frames of the crashed thread (1-300)"
         default: "40"
+      header:
+        description: "Also print the report's header (no identifiers)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,4 +35,5 @@ jobs:
           BUNDLE_ID: ${{ vars.BUNDLE_ID }}
           COUNT: ${{ inputs.count }}
           FRAMES: ${{ inputs.frames }}
+          HEADER: ${{ inputs.header }}
         run: python3 ios/scripts/crash_logs.py

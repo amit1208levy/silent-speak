@@ -94,8 +94,22 @@ BLOCK = re.compile(r"^(Application Specific Information:|Last Exception Backtrac
 NAME = re.compile(r"^Thread \d+ name:")
 
 
+# Header lines that identify the device, the tester or the install.
+PRIVATE = re.compile(r"^(Incident Identifier|CrashReporter Key|Beta Identifier|Path|Coalition|"
+                     r"Parent Process|Responsible Process|Identifier|Sleep/Wake UUID|Report Version)\s*:")
+
+
 def summarise_text(log, frames=40):
     out, block = [], 0
+    if os.environ.get("HEADER") == "true":
+        # Everything above the threads (with the reason iOS gives, if any),
+        # less the identifying lines.
+        for line in log.splitlines():
+            if re.match(r"^Thread \d+", line):
+                break
+            if line.strip() and not PRIVATE.match(line):
+                out.append(line)
+        out.append("-" * 20)
     for line in log.splitlines():
         if block:
             if not line.strip():
