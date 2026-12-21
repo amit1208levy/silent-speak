@@ -245,7 +245,7 @@ struct RecordView: View {
             } else if transcriber.state == .loading {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת כמה דקות.")
+                    Text("טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת עד דקה.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } else if transcriber.state == .failed {
@@ -555,7 +555,7 @@ struct VoiceSheet: View {
                         HStack(spacing: 8) {
                             ProgressView()
                             Text(transcriber.state == .loading
-                                 ? "טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת כמה דקות."
+                                 ? "טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת עד דקה."
                                  : "מתמלל…")
                                 .foregroundStyle(.secondary)
                         }
