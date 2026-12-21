@@ -91,9 +91,10 @@ KEEP = re.compile(r"^(Hardware Model|Version|Date/Time|OS Version|Exception Type
                   r"Exception Reason|Exception Note|Termination Reason|Termination Description|"
                   r"Triggered by Thread|Crashed Thread)\s*:")
 BLOCK = re.compile(r"^(Application Specific Information:|Last Exception Backtrace:|Thread \d+ Crashed)")
+NAME = re.compile(r"^Thread \d+ name:")
 
 
-def summarise_text(log):
+def summarise_text(log, frames=40):
     out, block = [], 0
     for line in log.splitlines():
         if block:
@@ -106,13 +107,21 @@ def summarise_text(log):
             continue
         if KEEP.match(line):
             out.append(line)
+        elif NAME.match(line) and crashed_name(log, line):
+            out.append(line)
         elif BLOCK.match(line):
             out.append(line)
-            block = 40
+            block = frames
     return out
 
 
-def summarise_ips(log):
+def crashed_name(log, line):
+    """True for the name line of the thread that crashed."""
+    m = re.search(r"Triggered by Thread:\s*(\d+)", log) or re.search(r"Crashed Thread:\s*(\d+)", log)
+    return bool(m) and line.startswith(f"Thread {m.group(1)} name:")
+
+
+def summarise_ips(log, frames=40):
     first, _, rest = log.partition("\n")
     head, body = json.loads(first), json.loads(rest)
     out = [f"Version: {head.get('app_version')} ({head.get('build_version')})",
@@ -127,7 +136,7 @@ def summarise_ips(log):
     n = body.get("faultingThread", 0)
     if n < len(threads):
         out.append(f"Thread {n} crashed ({threads[n].get('queue', threads[n].get('name', ''))}):")
-        for k, f in enumerate(threads[n].get("frames", [])[:40]):
+        for k, f in enumerate(threads[n].get("frames", [])[:frames]):
             img = images[f["imageIndex"]] if f.get("imageIndex", -1) < len(images) else {}
             name = img.get("name", "?")
             where = f.get("symbol", "")
@@ -145,6 +154,10 @@ def main():
     if not count.isdigit() or not 1 <= int(count) <= 10:
         fail("count must be a number from 1 to 10")
     count = int(count)
+    frames = os.environ.get("FRAMES", "40")
+    if not frames.isdigit() or not 1 <= int(frames) <= 300:
+        fail("frames must be a number from 1 to 300")
+    frames = int(frames)
     with tempfile.TemporaryDirectory() as work:
         key = os.path.join(work, "AuthKey.p8")
         write_key(os.environ["ASC_KEY_P8"], key)
@@ -170,9 +183,9 @@ def main():
             print("(no crash log attached)")
             continue
         try:
-            lines = summarise_ips(text)
+            lines = summarise_ips(text, frames)
         except (ValueError, KeyError, TypeError):
-            lines = summarise_text(text)
+            lines = summarise_text(text, frames)
         print("\n".join(lines))
 
 

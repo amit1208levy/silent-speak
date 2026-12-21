@@ -11,6 +11,9 @@ on:
       count:
         description: "How many of the newest reports (1-10)"
         default: "3"
+      frames:
+        description: "How many frames of the crashed thread (1-300)"
+        default: "40"
 
 permissions:
   contents: read
@@ -27,4 +30,5 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           BUNDLE_ID: ${{ vars.BUNDLE_ID }}
           COUNT: ${{ inputs.count }}
+          FRAMES: ${{ inputs.frames }}
         run: python3 ios/scripts/crash_logs.py
