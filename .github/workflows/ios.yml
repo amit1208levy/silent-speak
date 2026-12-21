@@ -215,3 +215,11 @@ jobs:
           BUNDLE_ID: ${{ vars.BUNDLE_ID }}
           BUILD_NUMBER: ${{ github.run_number }}
         run: ios/scripts/testflight.sh
+      - name: Keep the build's symbols, to read the app's crash reports
+        if: env.UPLOAD == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsym-${{ github.run_number }}
+          path: ${{ runner.temp }}/SilentSpeak.xcarchive/dSYMs
+          retention-days: 90
+          if-no-files-found: warn

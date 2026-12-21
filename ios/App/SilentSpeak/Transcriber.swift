@@ -32,6 +32,7 @@ final class Transcriber: ObservableObject {
         guard let folder = Self.folder else { throw Failure.missing }
         if task == nil {
             state = .loading
+            CrashWatch.shared.doing("טוען את מודל התמלול")
             task = Task.detached(priority: .userInitiated) {
                 let config = WhisperKitConfig(modelFolder: folder.path, tokenizerFolder: folder,
                                               computeOptions: Transcriber.compute,
@@ -42,6 +43,7 @@ final class Transcriber: ObservableObject {
         }
         do {
             let kit = try await task!.value
+            if state != .ready { CrashWatch.shared.doing("מודל התמלול נטען") }
             state = .ready
             return kit
         } catch {
@@ -61,6 +63,7 @@ final class Transcriber: ObservableObject {
         let job = Task { () async throws -> String in
             await previous?.value
             let kit = try await self.load()
+            CrashWatch.shared.doing("מתמלל קטע של \(samples.count / 16_000) שניות")
             // Hebrew, always: this model's language detection is weakened.
             let options = DecodingOptions(task: .transcribe, language: "he", temperature: 0,
                                           usePrefillPrompt: true, detectLanguage: false,

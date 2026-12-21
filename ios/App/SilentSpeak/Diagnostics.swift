@@ -62,11 +62,13 @@ enum Diagnostics {
     }
 
     static func begin(_ what: String) {
+        CrashWatch.shared.doing(what)
         save(Run(what: what, started: Date(), stage: "מתחיל", running: true, error: nil,
                  memoryMB: 0, peakMB: 0, availableMB: 0, device: deviceName, seconds: 0))
     }
 
     static func stage(_ stage: String) {
+        CrashWatch.shared.doing("אימון: \(stage)")
         update { $0.stage = stage }
     }
 
@@ -75,6 +77,7 @@ enum Diagnostics {
     }
 
     static func end() {
+        CrashWatch.shared.doing("האימון הסתיים")
         update { $0.running = false }
     }
 

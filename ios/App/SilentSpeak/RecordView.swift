@@ -481,6 +481,7 @@ struct RecordView: View {
         message = ""
         startedAt = Date()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        CrashWatch.shared.doing("מקליט (\(mode.rawValue))")
         if mode.aloud {
             talk.drafts = []
             talk.script = mode == .script ? script : nil
@@ -547,6 +548,7 @@ extension RecordView {
     /// A piece of the aloud session: its video is prepared and its sound
     /// transcribed while the talk goes on.
     func addPiece(_ clip: Camera.Clip) {
+        CrashWatch.shared.doing("מכין קטע \(talk.drafts.count + 1) (\(clip.frames.count) פריימים)")
         let d = VoiceDraft()
         talk.drafts.append(d)
         let sound = clip.audio
@@ -603,6 +605,7 @@ extension RecordView {
 
     /// The talk ended: its pieces' texts to check, if any.
     func endTalk() {
+        CrashWatch.shared.doing("בדיקת קטעים (\(talk.drafts.count))")
         if talk.drafts.isEmpty {
             message = "לא שמעתי דיבור. דבר בקול, ונסה שוב."
         } else {
