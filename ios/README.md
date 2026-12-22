@@ -28,7 +28,7 @@ person likes (up to ten minutes): the microphone is on in this mode only, the
 talk is cut at its pauses into pieces of up to 20 s (`LipKit/SpeechCuts.swift`,
 from the loudness of the sound; the reading model takes at most 500 frames),
 each piece is transcribed while the talk goes on, with ivrit.ai's Hebrew
-Whisper (large-v3-turbo, Apache-2.0) through WhisperKit, on the CPU (on the GPU, Core ML sometimes aborted the app), and at
+Whisper (large-v3-turbo, Apache-2.0) through WhisperKit, on the GPU (on the CPU Core ML unpacks its weights to over 3 GB), one Core ML model at a time, and at
 the end the person corrects the texts on a sheet (or deletes a piece) and the
 pieces are saved for training with them. Only the piece still being said is
 held in memory.
