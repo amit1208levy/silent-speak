@@ -58,14 +58,17 @@ public enum CTC {
         // Probability of each extended label at each frame: (B, T, S).
         let idx = broadcast(expandedDimensions(tg.ext, axis: 1), to: [b, frames, s])
         let emit = takeAlong(logProbs, idx, axis: 2)
+        // One piece per frame, from a split: the gradient of slicing a frame
+        // out is an array the size of all of emit, one per frame (see SplitGRU).
+        let emits = frames > 0 ? split(emit, parts: frames, axis: 1).map { $0.squeezed(axis: 1) } : []
         let neg = MLXArray(never)
         let start = MLXArray((0..<s).map { $0 < 2 }, [1, s])
-        var alpha = which(start, emit[0..., 0, 0...], neg)
+        var alpha = which(start, emits.first ?? broadcast(neg, to: [b, s]), neg)
         let pad1 = broadcast(neg, to: [b, 1]), pad2 = broadcast(neg, to: [b, 2])
         for t in 1..<max(frames, 1) {
             let a1 = concatenated([pad1, alpha[0..., ..<(s - 1)]], axis: 1)
             let a2 = which(tg.skip, concatenated([pad2, alpha[0..., ..<(s - 2)]], axis: 1), neg)
-            let next = logSumExp(stacked([alpha, a1, a2], axis: 0), axis: 0) + emit[0..., t, 0...]
+            let next = logSumExp(stacked([alpha, a1, a2], axis: 0), axis: 0) + emits[t]
             alpha = which(expandedDimensions(tg.active[0..., t], axis: 1), next, alpha)
         }
         let last = takeAlong(alpha, tg.ends, axis: 1)

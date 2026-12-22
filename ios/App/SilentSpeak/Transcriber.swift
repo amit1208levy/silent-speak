@@ -58,11 +58,25 @@ final class Transcriber: ObservableObject {
 
     /// The last transcription asked for: each waits for the one before.
     private var tail: Task<Void, Never>?
+    /// Transcriptions asked for and not finished.
+    private var pending = 0
+
+    /// Lets go of the model (on the CPU its weights are in the app's memory) when no
+    /// transcription is waiting: before training, which needs that memory.
+    /// The next transcription loads it again.
+    func unload() {
+        guard pending == 0, state != .loading, task != nil else { return }
+        task = nil
+        state = .idle
+        CrashWatch.shared.doing("מודל התמלול שוחרר")
+    }
 
     /// What was said, as text. `samples`: 16 kHz mono. One at a time, in the
     /// order asked (the pieces of a long talk come in quick succession).
     func transcribe(_ samples: [Float]) async throws -> String {
         let previous = tail
+        pending += 1
+        defer { pending -= 1 }
         let job = Task { () async throws -> String in
             await previous?.value
             let kit = try await self.load()

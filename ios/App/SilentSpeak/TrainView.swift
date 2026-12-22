@@ -5,6 +5,7 @@ import SwiftUI
 /// the person's own verdicts in the test tab, and on the test sentences.
 struct TrainView: View {
     @EnvironmentObject var coach: Coach
+    @EnvironmentObject var transcriber: Transcriber
     @State private var minutes = 5.0
     @State private var confirmErase = false
     @State private var confirmOld = false
@@ -43,8 +44,12 @@ struct TrainView: View {
                     if coach.model != nil {
                         Toggle("להתחיל מאפס (במקום להמשיך מהמודל הנוכחי)", isOn: $fromScratch)
                     }
-                    Button("אמן עכשיו") { coach.train(seconds: minutes * 60, fromScratch: fromScratch) }
-                        .disabled(coach.trainEntries.count < Coach.minToTrain)
+                    Button("אמן עכשיו") {
+                        // Training needs the memory the transcription model holds.
+                        transcriber.unload()
+                        coach.train(seconds: minutes * 60, fromScratch: fromScratch)
+                    }
+                    .disabled(coach.trainEntries.count < Coach.minToTrain)
                     if coach.trainEntries.count < Coach.minToTrain {
                         Text("צריך לפחות \(Coach.minToTrain) הקלטות אימון (עוד \(Coach.minToTrain - coach.trainEntries.count)).")
                             .font(.footnote).foregroundStyle(.secondary)

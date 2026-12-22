@@ -68,7 +68,9 @@ public struct OneCycle {
             let p = Double(k) / end1
             return (Self.anneal(initial, maxLR, p), Self.anneal(0.95, 0.85, p))
         }
-        let p = (Double(k) - end1) / (end2 - end1)
+        // An epoch can have a step or two more than planned (see
+        // Trainer.batches): stay at the end of the cycle then.
+        let p = min(1, (Double(k) - end1) / (end2 - end1))
         return (Self.anneal(maxLR, minimum, p), Self.anneal(0.85, 0.95, p))
     }
 }
@@ -96,6 +98,44 @@ public struct ContinueSettings: Sendable {
 }
 
 public enum Trainer {
+    /// A batch is padded to its longest clip, and the memory a training step
+    /// needs grows with the padded frames of the batch: a few clips of 20
+    /// seconds among 8-second ones made a step need well over a gigabyte
+    /// more, and iOS closed the app. So a batch holds at most as many padded
+    /// frames as `maxItems` clips of 8 seconds (200 frames at 25 fps).
+    public static let framesPerItem = 200
+
+    /// The batches of one epoch, as indices into `lengths` (frames per clip):
+    /// a random order, in which clips of similar length are put together
+    /// (sorted within windows of a few batches, so short clips are not padded
+    /// to a long one's length), cut so that no batch has more than
+    /// `maxItems` clips or more than `maxPadded` frames once padded (a clip
+    /// longer than that is a batch of its own); then the batches shuffled.
+    public static func batches(lengths: [Int], maxItems: Int, maxPadded: Int,
+                               rng: inout SeededRandom) -> [[Int]] {
+        var order = Array(lengths.indices)
+        order.shuffle(using: &rng)
+        let window = maxItems * 8
+        var sorted: [Int] = []
+        for s in stride(from: 0, to: order.count, by: window) {
+            sorted += order[s..<min(s + window, order.count)].sorted { lengths[$0] < lengths[$1] }
+        }
+        var out: [[Int]] = [], current: [Int] = [], longest = 0
+        for i in sorted {
+            let padded = max(longest, lengths[i]) * (current.count + 1)
+            if !current.isEmpty, current.count >= maxItems || padded > maxPadded {
+                out.append(current)
+                current = []
+                longest = 0
+            }
+            current.append(i)
+            longest = max(longest, lengths[i])
+        }
+        if !current.isEmpty { out.append(current) }
+        out.shuffle(using: &rng)
+        return out
+    }
+
     /// Train a new model; returns the best one on dev (or on training loss
     /// when there is no dev set). progress(epoch, epochs, score) after each
     /// epoch; onStep(steps done) after each optimiser step; return false from
@@ -136,7 +176,16 @@ public enum Trainer {
             }
         }
         let batchSize = train.count >= 64 ? 16 : 8
-        let stepsPerEpoch = (train.count + batchSize - 1) / batchSize
+        let clipFrames = train.map(\.features.frames)
+        func epochBatches() -> [[Int]] {
+            batches(lengths: clipFrames, maxItems: batchSize, maxPadded: batchSize * framesPerItem, rng: &rng)
+        }
+        // The first epoch's count (later ones may differ by a step or two).
+        let stepsPerEpoch = { () -> Int in
+            var copy = rng
+            return batches(lengths: clipFrames, maxItems: batchSize, maxPadded: batchSize * framesPerItem,
+                           rng: &copy).count
+        }()
         // About 1500 optimiser steps whatever the data size (fewer when
         // continuing); the time budget may cut it.
         let wanted = base == nil ? 1500.0 : Double(continuing.steps)
@@ -168,11 +217,8 @@ public enum Trainer {
 
         func runEpoch(_ epoch: Int, _ epochs: Int) {
             head.train(true)
-            var order = Array(train.indices)
-            order.shuffle(using: &rng)
             var total = 0.0
-            for start in stride(from: 0, to: order.count, by: batchSize) {
-                let ids = Array(order[start..<min(start + batchSize, order.count)])
+            for ids in epochBatches() {
                 let feats = ids.map { Augment.apply(train[$0].features, rng: &rng) }
                 let lengths = feats.map(\.frames)
                 let frames = lengths.max()!

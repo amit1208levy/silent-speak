@@ -4,15 +4,58 @@
 import MLX
 import MLXNN
 
+/// MLXNN's GRU, the same parameters and the same numbers, but it takes each
+/// frame from one split of the sequence instead of slicing it out. MLX's
+/// gradient of a slice is a zero array the size of the whole sequence, one
+/// per frame: memory grew with the square of the clip's length, and a
+/// training step on 20-second clips needed gigabytes (iOS closed the app).
+/// A split's gradient is one array.
+final class SplitGRU: GRU {
+    override func callAsFunction(_ x: MLXArray, hidden: MLXArray? = nil) -> MLXArray {
+        let x = b.map { addMM($0, x, wx.T) } ?? matmul(x, wx.T)
+        let frames = x.dim(-2)
+        guard frames > 0 else { return x[.ellipsis, ..<hiddenSize] }
+        let rzs = split(x[.ellipsis, .stride(to: -hiddenSize)], parts: frames, axis: -2)
+        let ns = split(x[.ellipsis, .stride(from: -hiddenSize)], parts: frames, axis: -2)
+        var hidden = hidden
+        var all = [MLXArray]()
+        all.reserveCapacity(frames)
+        for t in 0..<frames {
+            var rz = rzs[t].squeezed(axis: -2)
+            var hProjN: MLXArray?
+            if let h = hidden {
+                let hProj = matmul(h, wh.T)
+                hProjN = hProj[.ellipsis, .stride(from: -hiddenSize)]
+                if let bhn { hProjN = hProjN! + bhn }
+                rz = rz + hProj[.ellipsis, .stride(to: -hiddenSize)]
+            }
+            rz = sigmoid(rz)
+            let parts = split(rz, parts: 2, axis: -1)
+            let r = parts[0], z = parts[1]
+            var n = ns[t].squeezed(axis: -2)
+            if let hProjN {
+                n = n + r * hProjN
+            } else if let bhn {
+                n = n + r * bhn
+            }
+            n = tanh(n)
+            let next = hidden.map { (1 - z) * n + z * $0 } ?? (1 - z) * n
+            hidden = next
+            all.append(next)
+        }
+        return stacked(all, axis: -2)
+    }
+}
+
 /// One bidirectional GRU layer over a padded batch. The backward direction
 /// reads each item from its own last frame, not from the padding.
 final class BiGRU: Module {
-    @ModuleInfo(key: "fwd") var fwd: GRU
-    @ModuleInfo(key: "bwd") var bwd: GRU
+    @ModuleInfo(key: "fwd") var fwd: SplitGRU
+    @ModuleInfo(key: "bwd") var bwd: SplitGRU
 
     init(inputSize: Int, hiddenSize: Int) {
-        _fwd.wrappedValue = GRU(inputSize: inputSize, hiddenSize: hiddenSize)
-        _bwd.wrappedValue = GRU(inputSize: inputSize, hiddenSize: hiddenSize)
+        _fwd.wrappedValue = SplitGRU(inputSize: inputSize, hiddenSize: hiddenSize)
+        _bwd.wrappedValue = SplitGRU(inputSize: inputSize, hiddenSize: hiddenSize)
     }
 
     /// x: (B, T, D). reverse: (B, T, D) gather indices that flip each item
