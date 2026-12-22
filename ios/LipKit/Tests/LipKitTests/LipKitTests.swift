@@ -151,6 +151,32 @@ func json<T: Decodable>(_ s: String?, _: T.Type) throws -> T {
     }
 }
 
+@Suite struct BatchTests {
+    /// Every clip once per epoch; no batch over the limits; and with long
+    /// clips among short ones, a batch with a long clip holds few clips.
+    @Test func keepsBatchesWithinTheFrameBudget() {
+        var rng = SeededRandom(seed: 5)
+        let lengths = (0..<637).map { i in i % 5 == 0 ? Int.random(in: 300...500, using: &rng)
+                                                       : Int.random(in: 40...200, using: &rng) }
+        let budget = 16 * Trainer.framesPerItem
+        let batches = Trainer.batches(lengths: lengths, maxItems: 16, maxPadded: budget, rng: &rng)
+        #expect(batches.flatMap { $0 }.sorted() == Array(lengths.indices))
+        for b in batches {
+            #expect(b.count <= 16)
+            #expect(b.count == 1 || b.map { lengths[$0] }.max()! * b.count <= budget)
+        }
+        // Short clips still come 16 at a time (as before), mostly.
+        #expect(batches.filter { $0.count == 16 }.count > 15)
+    }
+
+    @Test func aClipOverTheBudgetIsABatchOfItsOwn() {
+        var rng = SeededRandom(seed: 1)
+        let batches = Trainer.batches(lengths: [100, 900, 100], maxItems: 8, maxPadded: 800, rng: &rng)
+        #expect(batches.contains([1]))
+        #expect(batches.flatMap { $0 }.sorted() == [0, 1, 2])
+    }
+}
+
 @Suite struct BigStackTests {
     @Test func returnsTheResultFromAnotherThread() {
         let caller = Thread.current
