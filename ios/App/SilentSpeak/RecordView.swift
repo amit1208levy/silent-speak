@@ -892,7 +892,7 @@ struct ReadingView: View {
             }
             if let top = reading.closest.first {
                 if reading.free == nil, top.p < 0.5 {
-                    Label("המודל לא בטוח. אם אמרת משפט שלא ברשימה, הוא לא יכול לבחור אותו: תסתכל על האותיות.",
+                    Label("המודל לא בטוח. אם אמרת משפט שלא ברשימה, הוא לא יכול לבחור אותו: תסתכל על מה שהמודל ראה.",
                           systemImage: "questionmark.circle")
                         .font(.footnote).foregroundStyle(.orange)
                 }
@@ -900,8 +900,17 @@ struct ReadingView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Text(top.text).font(reading.free == nil ? (big ? .title.bold() : .title3.bold()) : .headline)
             }
-            Text("האותיות שהמודל ראה: \(reading.text.isEmpty ? "—" : reading.text)")
+            if reading.sounds {
+                // Sounds, in Latin letters: left to right.
+                HStack(spacing: 4) {
+                    Text("הצלילים שהמודל ראה:")
+                    Text(reading.text.isEmpty ? "—" : reading.text).environment(\.layoutDirection, .leftToRight)
+                }
                 .font(.callout)
+            } else {
+                Text("האותיות שהמודל ראה: \(reading.text.isEmpty ? "—" : reading.text)")
+                    .font(.callout)
+            }
             if reading.closest.count > 1 {
                 Text("עוד אפשרויות מהרשימה:").font(.footnote).foregroundStyle(.secondary)
                 ForEach(Array(reading.closest.enumerated()), id: \.offset) { i, r in

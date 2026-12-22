@@ -34,6 +34,10 @@ targets:
       # (ios/tools/make_lexicon.py; CC BY-SA 4.0).
       - path: ../../sentences/he_words.txt
         buildPhase: resources
+      # How Hebrew words sound: models learn sounds, not letters
+      # (ios/tools/make_sounds.py; CC BY-SA 4.0).
+      - path: ../../sentences/he_sounds.txt
+        buildPhase: resources
       # The Hebrew transcriber, compiled for WhisperKit by CI (the whisper
       # job); copied in as a folder. Absent in a local build without it.
       - path: Whisper

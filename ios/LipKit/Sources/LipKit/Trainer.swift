@@ -144,12 +144,15 @@ public enum Trainer {
     /// default one, or the CPU while `Compute.inBackground`, where iOS does
     /// not let an iPhone use the GPU).
     ///
+    /// pronouncer: for a model of sounds (vocab: Pronouncer.vocab).
+    ///
     /// With `from`, training continues from that model (when its vocabulary
     /// and sizes match; otherwise it starts from scratch), with a gentler,
     /// shorter schedule; and the result is the previous model itself unless
     /// an epoch scores better on dev, so continuing never makes it worse there.
     public static func fit(train: [Sample], dev: [Sample], vocab: [String], maxSeconds: Double = 300,
                            maxEpochs: Int = 200, seed: UInt64 = 0, hiddenSize: Int = 256,
+                           pronouncer: Pronouncer? = nil,
                            from previous: PersonalModel? = nil, continuing: ContinueSettings = ContinueSettings(),
                            progress: ((Int, Int, Double) -> Void)? = nil,
                            onStep: ((Int) -> Void)? = nil,
@@ -164,7 +167,7 @@ public enum Trainer {
         var rng = SeededRandom(seed: seed)
         let width = train[0].features.width
         let head = Head(outputs: vocab.count + 1, inputSize: width, hiddenSize: hiddenSize)
-        let model = PersonalModel(vocab: vocab, head: head)
+        let model = PersonalModel(vocab: vocab, head: head, pronouncer: pronouncer)
         model.lengthPrior = model.lengthPrior(of: (train + dev).map { ($0.text, $0.features.frames) })
         let base = previous.flatMap { p -> PersonalModel? in
             p.vocab == vocab && p.head.inputSize == width && p.head.hiddenSize == hiddenSize ? p : nil

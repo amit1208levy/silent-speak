@@ -96,7 +96,8 @@ struct TrainView: View {
                         if let t = m.test {
                             Text("משפטי מבחן (\(t.n)): "
                                  + (t.freeWER.map { "תמלול חופשי: שגיאות מילים \(pct($0)) · " } ?? "")
-                                 + "משפט נכון מהרשימה \(pct(t.sentenceAccuracy)) · שגיאות מילים \(pct(t.wer)) · אותיות \(pct(t.cer))")
+                                 + "משפט נכון מהרשימה \(pct(t.sentenceAccuracy)) · שגיאות מילים \(pct(t.wer)) · "
+                                 + "\(coach.model?.pronouncer == nil ? "אותיות" : "צלילים") \(pct(t.cer))")
                                 .font(.callout)
                         }
                     }

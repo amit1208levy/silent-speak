@@ -455,7 +455,7 @@ private final class Counter: @unchecked Sendable {
         rows.append([Self.id("ב"): 0.5, Self.id("ם"): 0.4])
         rows.append([0: 0.9])
         let lp = Self.frames(rows, outputs: v.count + 1)
-        #expect(FreeReading.read(lp, outputs: v.count + 1, words: words, vocab: v) == ["שלום"])
+        #expect(FreeReading.read(lp, outputs: v.count + 1, words: words) == ["שלום"])
     }
 
     @Test func ownSentencesDecideBetweenLookalikes() {
@@ -469,7 +469,7 @@ private final class Counter: @unchecked Sendable {
         rows += Self.say(1)
         for c in "שלומך" { rows += Self.say(Self.id(String(c))) }
         let lp = Self.frames(rows, outputs: v.count + 1)
-        #expect(FreeReading.read(lp, outputs: v.count + 1, words: words, vocab: v).first == "מה שלומך")
+        #expect(FreeReading.read(lp, outputs: v.count + 1, words: words).first == "מה שלומך")
     }
 
     @Test func wordsWithUnknownLettersAreLeftOut() {
@@ -486,7 +486,7 @@ private final class Counter: @unchecked Sendable {
         rows += Self.say(1)
         for c in "טוב" { rows += Self.say(Self.id(String(c))) }
         let lp = Self.frames(rows, outputs: v.count + 1)
-        let w = FreeReading.tune([(lp, v.count + 1, "בוקר טוב")], words: words, vocab: v)
+        let w = FreeReading.tune([(lp, v.count + 1, "בוקר טוב")], words: words)
         #expect(w != nil && FreeReadingWeights.grid.contains(w!))
     }
 
@@ -609,5 +609,85 @@ private final class Counter: @unchecked Sendable {
 
     @Test func somethingElseIsNotFound() {
         #expect(ScriptAlign.locate(words("מחר יהיה גשם חזק בצפון הארץ"), in: script.words, from: 0) == nil)
+    }
+}
+
+@Suite struct PronouncerTests {
+    static let lexicon = """
+    # a comment
+    ספר sefer
+    שלום ʃalom
+    בית bajit
+    מה ma
+    מי mi
+    שמח sameaχ
+    """
+    static let p = Pronouncer(text: lexicon)
+
+    @Test func wordsOfTheDictionary() {
+        #expect(Self.p.sounds(of: "שָׁלוֹם, מה?") == "ʃalom ma")
+    }
+
+    @Test func aPrefixAndAWordOfTheDictionary() {
+        #expect(Self.p.word("ובבית") == "vebebajit")
+        #expect(Self.p.word("השמח") == "hasameaχ")
+    }
+
+    @Test func otherWordsAreGuessed() {
+        #expect(Self.p.word("גדול") == "gadol")
+        #expect(Self.p.word("אני") == "ani")
+        #expect(Self.p.word("ילדה") == "jalada")
+        #expect(Self.p.word("ok") == "ok")
+        #expect(Self.p.word("12") == "")
+        for w in ["גדול", "אני", "ילדה", "כוכב", "פיצה"] {
+            #expect(Self.p.word(w).allSatisfy { Pronouncer.sounds.contains(String($0)) })
+        }
+    }
+
+    @Test func theDictionaryHasEveryBankWord() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../sentences")
+        let p = Pronouncer(text: try String(contentsOf: dir.appendingPathComponent("he_sounds.txt"), encoding: .utf8))
+        let sounds = Set(Pronouncer.sounds.joined().unicodeScalars)
+        #expect(p.lexicon.count > 40000)
+        #expect(p.lexicon.values.allSatisfy { $0.unicodeScalars.allSatisfy(sounds.contains) })
+        let bank = SentenceBank(text: try String(contentsOf: dir.appendingPathComponent("he.txt"), encoding: .utf8))
+        let missing = Set(bank.all.flatMap { TextNorm.normalize($0).split(separator: " ").map(String.init) })
+            .filter { p.lexicon[$0] == nil }
+        #expect(missing.count < 20, "not in he_sounds.txt: \(missing.sorted().prefix(20))")
+        #expect(p.sounds(of: "בוקר טוב") == "boker tov")
+    }
+
+    @Test func romanizedForShowing() {
+        #expect(Pronouncer.romanized("ʃalom χaver") == "shalom chaver")
+    }
+
+    @Test func aModelOfSoundsLearnsTheSounds() throws {
+        let v = Pronouncer.vocab
+        let m = PersonalModel(vocab: v, head: Head(outputs: v.count + 1, inputSize: 8, hiddenSize: 4), pronouncer: Self.p)
+        #expect(m.spelled("שלום מה") == "ʃalom ma")
+        #expect(m.encode("מה").map { v[$0 - 1] } == ["m", "a"])
+        let back = try PersonalModel.from(data: m.toData(), pronouncer: Self.p)
+        #expect(back.pronouncer != nil && back.vocab == v)
+        #expect(throws: ModelError.self) { try PersonalModel.from(data: m.toData()) }
+        // A model of letters stays one.
+        let letters = PersonalModel(vocab: FreeReadingTests.vocab,
+                                    head: Head(outputs: FreeReadingTests.vocab.count + 1, inputSize: 8, hiddenSize: 4))
+        #expect(try PersonalModel.from(data: letters.toData(), pronouncer: Self.p).pronouncer == nil)
+    }
+
+    @Test func freeReadingTellsWordsThatSoundAlikeApart() {
+        // ספר and סיפר sound alike here; the sentence before decides.
+        let p = Pronouncer(text: "ספר sefer\nסיפר sefer\nהוא hu\nקראתי karati")
+        let v = Pronouncer.vocab
+        let words = WordModel(corpus: [("ספר", 100), ("סיפר", 10), ("הוא", 50), ("קראתי", 50)],
+                              sentences: ["הוא סיפר", "קראתי ספר"], vocab: v, pronouncer: p)
+        func id(_ s: Character) -> Int { v.firstIndex(of: String(s))! + 1 }
+        func rows(_ said: String) -> [Float] {
+            var r = [[Int: Float]]()
+            for c in said { r += FreeReadingTests.say(c == " " ? 1 : id(c)) }
+            return FreeReadingTests.frames(r, outputs: v.count + 1)
+        }
+        #expect(FreeReading.read(rows("hu sefer"), outputs: v.count + 1, words: words).first == "הוא סיפר")
+        #expect(FreeReading.read(rows("karati sefer"), outputs: v.count + 1, words: words).first == "קראתי ספר")
     }
 }

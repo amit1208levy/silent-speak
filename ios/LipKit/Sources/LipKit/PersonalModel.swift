@@ -75,6 +75,8 @@ public enum ModelError: Error {
 public final class PersonalModel {
     public let vocab: [String]            // vocab[i] is output i + 1; output 0 is blank
     public let head: Head
+    /// Set when the model reads sounds (Pronouncer.vocab), not letters.
+    public let pronouncer: Pronouncer?
     public var version: Int
     /// This person's pace, for reading; nil until known.
     public var lengthPrior: LengthPrior?
@@ -82,9 +84,11 @@ public final class PersonalModel {
     /// held-back recordings; nil until tuned (then the standard weights).
     public var freeWeights: FreeReadingWeights?
 
-    public init(vocab: [String], head: Head, version: Int = 0, lengthPrior: LengthPrior? = nil) {
+    public init(vocab: [String], head: Head, version: Int = 0, lengthPrior: LengthPrior? = nil,
+                pronouncer: Pronouncer? = nil) {
         self.vocab = vocab
         self.head = head
+        self.pronouncer = pronouncer
         self.version = version
         self.lengthPrior = lengthPrior
         head.train(false)
@@ -98,10 +102,15 @@ public final class PersonalModel {
         return [" "] + chars.sorted { Array($0.unicodeScalars)[0].value < Array($1.unicodeScalars)[0].value }
     }
 
+    /// What the model learns to see in a text: its letters, or its sounds.
+    public func spelled(_ text: String) -> String {
+        pronouncer?.sounds(of: text) ?? TextNorm.normalize(text)
+    }
+
     public func encode(_ text: String) -> [Int] {
         var idx = [String: Int]()
         for (i, c) in vocab.enumerated() { idx[c] = i + 1 }
-        return TextNorm.normalize(text).unicodeScalars.compactMap { idx[String($0)] }
+        return spelled(text).unicodeScalars.compactMap { idx[String($0)] }
     }
 
     /// Log-probabilities of every output at every frame: (T, outputs).
@@ -131,7 +140,7 @@ public final class PersonalModel {
     /// `words` must have been made with this model's vocab.
     public func freeRead(_ lp: MLXArray, words: WordModel, top: Int = 1, weights: FreeReadingWeights? = nil) -> [String] {
         let flat = Compute.run { lp.asArray(Float.self) }
-        return FreeReading.read(flat, outputs: lp.dim(1), words: words, vocab: vocab,
+        return FreeReading.read(flat, outputs: lp.dim(1), words: words,
                                 weights: weights ?? freeWeights ?? .standard, top: top)
     }
 
@@ -141,7 +150,7 @@ public final class PersonalModel {
             let lp = logProbs(s.features)
             return (Compute.run { lp.asArray(Float.self) }, lp.dim(1), s.text)
         }
-        if let w = FreeReading.tune(prepared, words: words, vocab: vocab) { freeWeights = w }
+        if let w = FreeReading.tune(prepared, words: words) { freeWeights = w }
     }
 
     /// The pace of these recordings, for `lengthPrior`.
@@ -190,6 +199,7 @@ public final class PersonalModel {
             "vocab": vocabJSON, "version": String(version),
             "input": String(head.inputSize), "hidden": String(head.hiddenSize),
         ]
+        if pronouncer != nil { meta["units"] = "sounds" }
         if let p = lengthPrior {
             meta["lengthMean"] = String(p.mean)
             meta["lengthSpread"] = String(p.spread)
@@ -201,18 +211,22 @@ public final class PersonalModel {
         return try saveToData(arrays: arrays, metadata: meta)
     }
 
-    public static func from(data: Data) throws -> PersonalModel {
+    /// A model of sounds needs the pronouncer it was trained with.
+    public static func from(data: Data, pronouncer: Pronouncer? = nil) throws -> PersonalModel {
         let (arrays, meta) = try loadArraysAndMetadata(data: data)
         guard let v = meta["vocab"], let vocab = try? JSONDecoder().decode([String].self, from: Data(v.utf8)),
               let input = Int(meta["input"] ?? ""), let hidden = Int(meta["hidden"] ?? "")
         else { throw ModelError.badFile }
+        let sounds = meta["units"] == "sounds"
+        if sounds && pronouncer == nil { throw ModelError.badFile }
         let head = Head(outputs: vocab.count + 1, inputSize: input, hiddenSize: hidden)
         try head.update(parameters: ModuleParameters.unflattened(arrays), verify: .all)
         Compute.run { eval(head) }
         let prior = Double(meta["lengthMean"] ?? "").flatMap { m in
             Double(meta["lengthSpread"] ?? "").map { LengthPrior(mean: m, spread: $0) }
         }
-        let model = PersonalModel(vocab: vocab, head: head, version: Int(meta["version"] ?? "") ?? 0, lengthPrior: prior)
+        let model = PersonalModel(vocab: vocab, head: head, version: Int(meta["version"] ?? "") ?? 0, lengthPrior: prior,
+                                  pronouncer: sounds ? pronouncer : nil)
         if let w = Float(meta["freeWeight"] ?? ""), let b = Float(meta["freeBonus"] ?? "") {
             model.freeWeights = FreeReadingWeights(weight: w, bonus: b)
         }
@@ -231,29 +245,31 @@ public struct Evaluation: Sendable, Codable, Equatable {
 }
 
 extension PersonalModel {
-    /// Corpus error rates of free reading, and how often the right sentence
-    /// is picked from the candidates.
+    /// Corpus error rates of what the model sees (letters or sounds, and
+    /// words of them), of free reading, and how often the right sentence is
+    /// picked from the candidates.
     public func evaluate(_ items: [Sample], candidates: [String]? = nil, words: WordModel? = nil) -> Evaluation? {
         guard !items.isEmpty else { return nil }
-        var ce = 0, cn = 0, we = 0, wn = 0, hit = 0, fwe = 0, fce = 0
+        var ce = 0, cn = 0, we = 0, wn = 0, hit = 0, fwe = 0, fwn = 0, fce = 0, fcn = 0
         for s in items {
             let lp = logProbs(s.features)
-            let hyp = decode(lp)
-            var (e, n) = TextNorm.errors(ref: s.text, hyp: hyp, words: false); ce += e; cn += n
-            (e, n) = TextNorm.errors(ref: s.text, hyp: hyp, words: true); we += e; wn += n
+            let hyp = decode(lp), ref = spelled(s.text)
+            var (e, n) = TextNorm.errors(ref: ref, hyp: hyp, words: false); ce += e; cn += n
+            (e, n) = TextNorm.errors(ref: ref, hyp: hyp, words: true); we += e; wn += n
             if let candidates, let r = rank(s.features, candidates: candidates, top: 1, logProbs: lp).first,
                TextNorm.normalize(r.text) == TextNorm.normalize(s.text) {
                 hit += 1
             }
             if let words {
                 let free = freeRead(lp, words: words).first ?? ""
-                fwe += TextNorm.errors(ref: s.text, hyp: free, words: true).0
-                fce += TextNorm.errors(ref: s.text, hyp: free, words: false).0
+                // Words and letters of the text, whatever the model sees.
+                (e, n) = TextNorm.errors(ref: s.text, hyp: free, words: true); fwe += e; fwn += n
+                (e, n) = TextNorm.errors(ref: s.text, hyp: free, words: false); fce += e; fcn += n
             }
         }
         return Evaluation(n: items.count, cer: Double(ce) / Double(cn), wer: Double(we) / Double(wn),
                           sentenceAccuracy: candidates == nil ? nil : Double(hit) / Double(items.count),
-                          freeWER: words == nil ? nil : Double(fwe) / Double(wn),
-                          freeCER: words == nil ? nil : Double(fce) / Double(cn))
+                          freeWER: words == nil ? nil : Double(fwe) / Double(fwn),
+                          freeCER: words == nil ? nil : Double(fce) / Double(fcn))
     }
 }
