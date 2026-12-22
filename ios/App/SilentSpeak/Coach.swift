@@ -209,7 +209,9 @@ final class Coach: ObservableObject {
             do {
                 let c = try await crops.value
                 let encoder = try await self.loadEncoder()
-                let f = try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
+                let f = try await ModelGate.shared.run {
+                    try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
+                }
                 if let text {
                     let reading = try self.add(text: text, features: f)
                     guard let entry = self.entries.last else { throw Failure.noEncoder }
@@ -234,7 +236,9 @@ final class Coach: ObservableObject {
             defer { self.pending -= 1 }
             let c = try await crops.value
             let encoder = try await self.loadEncoder()
-            return try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
+            return try await ModelGate.shared.run {
+                try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
+            }
         }
         tail = Task { _ = try? await job.value }
         return try await job.value

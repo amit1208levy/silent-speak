@@ -17,17 +17,17 @@ final class Transcriber: ObservableObject {
 
     enum Failure: Error { case missing }
 
-    /// Runs on the CPU. Not the Neural Engine (WhisperKit's default): before
-    /// its first use after each install, iOS prepares a model for the
-    /// Neural Engine, and for this large model that took many minutes. Not
-    /// the GPU either: there Core ML runs the model through Metal's graph
-    /// framework, which sometimes ended the whole app in the middle of a
-    /// transcription (TestFlight crash report, build 86: an abort inside
-    /// MetalPerformanceShadersGraph on Core ML's own queue). The CPU is
-    /// slower but needs no preparing and has not failed.
+    /// Runs on the GPU. Not the Neural Engine (WhisperKit's default): before
+    /// its first use after each install, iOS prepares a model for the Neural
+    /// Engine, and for this large model that took many minutes. Not the CPU:
+    /// there Core ML unpacks the 8-bit weights, and the app reached 3.3 GB
+    /// and was closed by iOS (build 91). On the GPU it takes about 1 GB. A
+    /// transcription on the GPU once ended the app inside Metal's graph
+    /// framework (build 86); since then Core ML models run one at a time
+    /// (ModelGate).
     static let compute = ModelComputeOptions(melCompute: .cpuOnly,
-                                             audioEncoderCompute: .cpuOnly,
-                                             textDecoderCompute: .cpuOnly)
+                                             audioEncoderCompute: .cpuAndGPU,
+                                             textDecoderCompute: .cpuAndGPU)
 
     /// Loads the model (once).
     @discardableResult
@@ -61,7 +61,7 @@ final class Transcriber: ObservableObject {
     /// Transcriptions asked for and not finished.
     private var pending = 0
 
-    /// Lets go of the model (on the CPU its weights are in the app's memory) when no
+    /// Lets go of the model (about a gigabyte) when no
     /// transcription is waiting: before training, which needs that memory.
     /// The next transcription loads it again.
     func unload() {
@@ -85,7 +85,9 @@ final class Transcriber: ObservableObject {
             let options = DecodingOptions(task: .transcribe, language: "he", temperature: 0,
                                           usePrefillPrompt: true, detectLanguage: false,
                                           skipSpecialTokens: true, withoutTimestamps: true)
-            let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
+            let results = try await ModelGate.shared.run {
+                try await kit.transcribe(audioArray: samples, decodeOptions: options)
+            }
             return results.map(\.text).joined(separator: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
