@@ -10,15 +10,27 @@ on the phone, and test it: in the Test tab the person says whatever they
 choose, sees what the model read, and marks it right or wrong (only that
 verdict is kept, `judgments.json`, not the clip).
 
+Sounds, not letters: the personal model learns how the words sound
+(`LipKit/.../Pronouncer.swift`: a e i o u and 24 consonants), since lips show
+sounds and Hebrew is written without most of its vowels. Each word's sounds
+come from `sentences/he_sounds.txt` (`tools/make_sounds.py`: every word of the
+dictionary and the sentence bank, given its vowels by Phonikud, MIT, on Dicta's
+dictabert-large-char-menaked, CC BY 4.0, then turned into sounds by rules); a
+word not in it is read as a prefix and a word of it, or else guessed from its
+letters. The Record screen shows the sounds the model saw in Latin letters
+("shalom"). A model trained before this read letters; the next training makes
+a model of sounds, from scratch.
+
 Free reading: besides picking the closest sentence from a list, the reader
 writes any sentence made of real Hebrew words (`LipKit/.../FreeReading.swift`).
-A CTC prefix beam search over the model's letters keeps only spellings that
-are words in the dictionary (`sentences/he_words.txt`: about 49,000 words of
+A CTC prefix beam search over the model's sounds keeps only those that are
+words in the dictionary (`sentences/he_words.txt`: about 49,000 words of
 Hebrew subtitles with their frequencies, from hermitdave/FrequencyWords,
 OpenSubtitles 2018, CC BY-SA 4.0, pinned by `tools/make_lexicon.py`), and
 weighs each word by how likely it is after the one before: the bank's and the
 person's own sentences (those recorded aloud included) first, then how often
-it is said. How much the words count against the letters is chosen after each
+it is said (and so tells apart words that sound alike). How much the words
+count against the sounds is chosen after each
 training on the held-back recordings, with a word model that has not seen
 their sentences. The chart and the Training tab show its word error rate on
 the test recordings ("שגיאות בתמלול חופשי").
@@ -41,8 +53,7 @@ reader is), and the piece is saved with the text's own words. A piece not
 found in the text keeps its transcription, marked to check. The text stays on
 the phone. The sound is never written anywhere and never leaves the phone; the
 model is in the app (nothing is downloaded). Numbers are written in words,
-and only Hebrew letters are accepted, so that the personal model's letters
-stay the same.
+and only Hebrew letters are accepted, so that every word has its sounds.
 
 Training continues from the current model by default (a gentler, shorter
 schedule), and the new model replaces the old one only if it does better on

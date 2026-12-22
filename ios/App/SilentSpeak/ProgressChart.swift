@@ -14,7 +14,7 @@ struct ProgressChart: View {
 
     enum Measure: String, CaseIterable, Identifiable {
         case judged = "הסימון שלך", free = "שגיאות בתמלול חופשי", sentence = "משפט נכון מהרשימה",
-             words = "שגיאות מילים (אותיות בלבד)", letters = "שגיאות אותיות"
+             words = "שגיאות מילים (בלי מילון)", letters = "שגיאות אותיות או צלילים"
         var id: Self { self }
         var higherIsBetter: Bool { self == .judged || self == .sentence }
         func value(_ e: Evaluation) -> Double? {

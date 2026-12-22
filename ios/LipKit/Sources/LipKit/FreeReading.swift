@@ -1,25 +1,30 @@
 // Free reading: any sentence made of Hebrew words, not only one from a list.
-// The model's letters at each frame are searched (a CTC prefix beam search)
-// for the word sequences that best explain them, where every word must be a
-// real word (the dictionary) and each word is weighed by how likely it is
-// after the one before (the person's own sentences and the bank first, then
-// how often Hebrew speakers say it).
+// The model's letters (or sounds) at each frame are searched (a CTC prefix
+// beam search) for the word sequences that best explain them, where every
+// word must be a real word (the dictionary) and each word is weighed by how
+// likely it is after the one before (the person's own sentences and the bank
+// first, then how often Hebrew speakers say it). Words that sound alike are
+// told apart by the word before.
 import Foundation
 
 /// The words free reading may use, and how likely each is after the one before.
 public final class WordModel: @unchecked Sendable {
     /// The words, normalised (TextNorm).
     public let words: [String]
-    /// The letters (model outputs, 1 = space) of each word.
+    /// The letters or sounds (model outputs, 1 = space) of each word.
     let spelled: [[Int]]
     /// log P(word), corpus and own sentences mixed.
     let logUnigram: [Float]
     /// Counts of word after word in the sentences; key -1 is the sentence start.
     let follow: [Int32: [Int32: Float]]
     let followTotal: [Int32: Float]
-    // The dictionary as a tree of letters.
+    // The dictionary as a tree of letters or sounds.
     var children: [Int64: Int32] = [:]
+    /// The likeliest word that ends at a node (-1: none).
     var wordAt: [Int32] = [-1]
+    /// Every word that ends at a node, where more than one does (words that
+    /// sound alike).
+    var alike: [Int32: [Int32]] = [:]
     /// The best log P(word) of any word below a node (a guide while a word is
     /// still being spelled).
     var bestBelow: [Float] = [-.infinity]
@@ -32,13 +37,15 @@ public final class WordModel: @unchecked Sendable {
 
     /// - corpus: (word, count) of a large body of Hebrew (he_words.txt).
     /// - sentences: the bank and the person's own sentences.
-    /// - vocab: the reading model's letters (a word with another letter is left out).
-    public init(corpus: [(String, Int)], sentences: [String], vocab: [String]) {
+    /// - vocab: the reading model's outputs (a word with another letter or
+    ///   sound is left out).
+    /// - pronouncer: for a model of sounds.
+    public init(corpus: [(String, Int)], sentences: [String], vocab: [String], pronouncer: Pronouncer? = nil) {
         var letter = [String: Int]()
         for (i, c) in vocab.enumerated() { letter[c] = i + 1 }
         func spell(_ w: String) -> [Int]? {
             var out = [Int]()
-            for s in w.unicodeScalars {
+            for s in (pronouncer?.word(w) ?? w).unicodeScalars {
                 guard let i = letter[String(s)], i != 1 else { return nil }
                 out.append(i)
             }
@@ -101,7 +108,15 @@ public final class WordModel: @unchecked Sendable {
             }
             bestBelow[Int(node)] = max(bestBelow[Int(node)], lp)
         }
-        if wordAt[Int(node)] < 0 || logUnigram[Int(wordAt[Int(node)])] < lp { wordAt[Int(node)] = word }
+        let there = wordAt[Int(node)]
+        if there >= 0 { alike[node, default: [there]].append(word) }
+        if there < 0 || logUnigram[Int(there)] < lp { wordAt[Int(node)] = word }
+    }
+
+    /// The word that ends at a node likeliest after `prev` (-1: none ends there).
+    func word(at node: Int32, after prev: Int32) -> Int32 {
+        guard let all = alike[node] else { return wordAt[Int(node)] }
+        return all.max { logP($0, after: prev) < logP($1, after: prev) } ?? -1
     }
 
     func child(_ node: Int32, _ letter: Int) -> Int32? { children[Int64(node) << 8 | Int64(letter)] }
@@ -125,9 +140,9 @@ public final class WordModel: @unchecked Sendable {
     }
 }
 
-/// How much the word model counts against the letters the reading model
-/// sees: weight multiplies log P(word), bonus is added per word (without it
-/// fewer, longer words would always win).
+/// How much the word model counts against the letters (or sounds) the
+/// reading model sees: weight multiplies log P(word), bonus is added per word
+/// (without it fewer, longer words would always win).
 public struct FreeReadingWeights: Sendable, Codable, Equatable {
     public var weight: Float
     public var bonus: Float
@@ -150,14 +165,17 @@ public enum FreeReading {
 
     /// The best sentences for these log-probabilities (frames × outputs,
     /// row by row; output 0 is the blank, 1 the space), best first.
-    public static func read(_ logProbs: [Float], outputs: Int, words: WordModel, vocab: [String],
+    public static func read(_ logProbs: [Float], outputs: Int, words: WordModel,
                             weights: FreeReadingWeights = .standard, top: Int = 1) -> [String] {
         guard outputs > 1, logProbs.count >= outputs else { return [] }
         let frames = logProbs.count / outputs
         let space = 1
 
-        // A hypothesis is a node of a tree of emitted letters (so prefixes are shared).
+        // A hypothesis is a node of a tree of emitted letters (so prefixes are
+        // shared); the words it was read as, a node of a tree of words.
         struct Node { let parent: Int32; let letter: Int }
+        struct Said { let parent: Int32; let word: Int32 }
+        var said = [Said]()
         var tree = [Node(parent: -1, letter: 0)]
         var extend = [Int64: Int32]()
         func child(_ p: Int32, _ c: Int) -> Int32 {
@@ -175,6 +193,7 @@ public enum FreeReading {
             var lm: Float             // weighted word scores of the finished words
             var trie: Int32           // where the word being spelled is
             var prev: Int32           // the last finished word (-1: none)
+            var history: Int32        // the finished words, in `said` (-1: none)
             var last: Int             // the last letter emitted (0: none)
             var total: Float { logAdd(blank, letter) }
         }
@@ -188,7 +207,7 @@ public enum FreeReading {
             b.trie == 0 ? 0 : weights.weight * words.bestBelow[Int(b.trie)]
         }
 
-        var beams: [Int32: Beam] = [0: Beam(blank: 0, letter: -.infinity, lm: 0, trie: 0, prev: -1, last: 0)]
+        var beams: [Int32: Beam] = [0: Beam(blank: 0, letter: -.infinity, lm: 0, trie: 0, prev: -1, history: -1, last: 0)]
         for t in 0..<frames {
             let row = logProbs[(t * outputs)..<((t + 1) * outputs)]
             let best = row.max() ?? 0
@@ -220,10 +239,17 @@ public enum FreeReading {
                     if c == space {
                         // A space ends a word, which must be a whole word.
                         guard b.trie != 0 else { continue }
-                        let w = words.wordAt[Int(b.trie)]
+                        let w = words.word(at: b.trie, after: b.prev)
                         guard w >= 0 else { continue }
+                        // An existing hypothesis was already read as these words.
+                        guard next[child(key, c)] == nil else {
+                            add(child(key, c), nb, blank: -.infinity, letter: p)
+                            continue
+                        }
                         nb.lm += weights.weight * words.logP(w, after: b.prev) + weights.bonus
                         nb.prev = w
+                        said.append(Said(parent: b.history, word: w))
+                        nb.history = Int32(said.count - 1)
                         nb.trie = 0
                     } else {
                         guard let n = words.child(b.trie, c) else { continue }
@@ -242,15 +268,16 @@ public enum FreeReading {
         var done = [(text: String, score: Float)]()
         for (key, b) in beams {
             var score = b.total + b.lm
+            var read = [String]()
             if b.trie != 0 {
-                let w = words.wordAt[Int(b.trie)]
+                let w = words.word(at: b.trie, after: b.prev)
                 guard w >= 0 else { continue }
                 score += weights.weight * words.logP(w, after: b.prev) + weights.bonus
+                read.append(words.words[Int(w)])
             }
-            var letters = [Int](), n = key
-            while n > 0 { letters.append(tree[Int(n)].letter); n = tree[Int(n)].parent }
-            let text = letters.reversed().map { vocab[$0 - 1] }.joined()
-                .trimmingCharacters(in: .whitespaces)
+            var h = b.history
+            while h >= 0 { read.append(words.words[Int(said[Int(h)].word)]); h = said[Int(h)].parent }
+            let text = read.reversed().joined(separator: " ")
             guard !text.isEmpty else { continue }
             done.append((text, score))
         }
@@ -260,14 +287,14 @@ public enum FreeReading {
 
     /// The weights that read these recordings best (fewest word errors, then
     /// letter errors); for the held-back recordings after a training.
-    public static func tune(_ items: [(logProbs: [Float], outputs: Int, text: String)], words: WordModel,
-                            vocab: [String]) -> FreeReadingWeights? {
+    public static func tune(_ items: [(logProbs: [Float], outputs: Int, text: String)],
+                            words: WordModel) -> FreeReadingWeights? {
         guard !items.isEmpty else { return nil }
         var best: (FreeReadingWeights, Int, Int)?
         for w in FreeReadingWeights.grid {
             var we = 0, ce = 0
             for item in items {
-                let hyp = read(item.logProbs, outputs: item.outputs, words: words, vocab: vocab, weights: w).first ?? ""
+                let hyp = read(item.logProbs, outputs: item.outputs, words: words, weights: w).first ?? ""
                 we += TextNorm.errors(ref: item.text, hyp: hyp, words: true).0
                 ce += TextNorm.errors(ref: item.text, hyp: hyp, words: false).0
             }

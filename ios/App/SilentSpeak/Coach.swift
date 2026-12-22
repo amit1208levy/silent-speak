@@ -41,7 +41,9 @@ final class Coach: ObservableObject {
     }
 
     struct Reading: Equatable {
+        /// What the model saw: letters, or sounds in Latin letters.
         let text: String
+        var sounds = false
         /// Free reading: the best sentence of real Hebrew words (nil while
         /// the dictionary is not ready).
         var free: String? = nil
@@ -62,6 +64,9 @@ final class Coach: ObservableObject {
     let bank: SentenceBank
     /// Hebrew words and how often each is said (he_words.txt), for free reading.
     private let corpus: [(String, Int)]
+    /// How Hebrew words sound (he_sounds.txt): models learn sounds, not
+    /// letters, when it is there.
+    let pronouncer: Pronouncer?
     /// The dictionary and word model for the current model's letters and
     /// sentences; rebuilt in the background when either changes.
     private var words: WordModel?
@@ -99,6 +104,9 @@ final class Coach: ObservableObject {
         bank = SentenceBank(text: text)
         corpus = WordModel.corpus(text: Bundle.main.url(forResource: "he_words", withExtension: "txt")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "")
+        pronouncer = Bundle.main.url(forResource: "he_sounds", withExtension: "txt")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            .map { Pronouncer(text: $0) }.flatMap { $0.isEmpty ? nil : $0 }
         _ = Self.faceCheckSince
         do {
             vault = try Vault()
@@ -298,7 +306,9 @@ final class Coach: ObservableObject {
             let closest = model.rank(features, candidates: cands, top: 3, logProbs: lp)
             let right = truth.map { t in closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(t) } ?? false }
             let free = words.flatMap { model.freeRead(lp, words: $0).first }
-            return Reading(text: model.decode(lp), free: free, closest: closest, right: right)
+            let seen = model.decode(lp)
+            return Reading(text: model.pronouncer == nil ? seen : Pronouncer.romanized(seen),
+                           sounds: model.pronouncer != nil, free: free, closest: closest, right: right)
         }
     }
 
@@ -312,22 +322,23 @@ final class Coach: ObservableObject {
     /// The sentences free reading favours: the bank and the person's own
     /// training sentences (never the text of a test recording that is not in
     /// the bank, as for `candidates`).
-    nonisolated static func wordModel(corpus: [(String, Int)], sentences: [String], vocab: [String]) -> WordModel {
-        WordModel(corpus: corpus, sentences: sentences, vocab: vocab)
+    nonisolated static func wordModel(corpus: [(String, Int)], sentences: [String], vocab: [String],
+                                      pronouncer: Pronouncer?) -> WordModel {
+        WordModel(corpus: corpus, sentences: sentences, vocab: vocab, pronouncer: pronouncer)
     }
 
     /// Rebuilds the word model in the background if the model's letters or
     /// the sentences changed; readings use the old one meanwhile.
     func refreshWords() {
         guard let model, !corpus.isEmpty else { return }
-        let sentences = candidates, vocab = model.vocab, corpus = corpus
+        let sentences = candidates, vocab = model.vocab, corpus = corpus, pronouncer = model.pronouncer
         let key = "\(vocab.joined())|\(sentences.count)|\(entries.last?.id ?? "")"
         guard key != wordsKey else { return }
         wordsKey = key
         let previous = wordsTask
         wordsTask = Task.detached(priority: .utility) { [weak self] in
             await previous?.value
-            let w = Coach.wordModel(corpus: corpus, sentences: sentences, vocab: vocab)
+            let w = Coach.wordModel(corpus: corpus, sentences: sentences, vocab: vocab, pronouncer: pronouncer)
             await MainActor.run {
                 guard let self, self.wordsKey == key else { return }
                 self.words = w
@@ -446,7 +457,8 @@ final class Coach: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         let train = trainEntries, test = testEntries
         let devIDs = Set(train.count >= 50 ? train.map(\.id).filter(Split.isDev) : [])
-        let vocab = PersonalModel.buildVocab(bank.all + entries.map(\.text))
+        let pronouncer = pronouncer
+        let vocab = pronouncer == nil ? PersonalModel.buildVocab(bank.all + entries.map(\.text)) : Pronouncer.vocab
         let cands = candidates
         let corpus = corpus, bankTexts = bank.all
         let version = (metrics.last?.version ?? 0) + 1
@@ -476,7 +488,7 @@ final class Coach: ObservableObject {
                 // In the background, MLX runs on the CPU.
                 func here<R>(_ body: () -> R) -> R { away.isSet ? Device.withDefaultDevice(.cpu, body) : body() }
                 var (model, info) = Trainer.fit(train: fit, dev: dev, vocab: vocab, maxSeconds: seconds,
-                    from: previous,
+                    pronouncer: pronouncer, from: previous,
                     progress: { epoch, epochs, score in
                         Diagnostics.stage("סבב \(epoch) מתוך \(epochs)")
                         Task { @MainActor in
@@ -508,14 +520,15 @@ final class Coach: ObservableObject {
                 // Free reading: how much words count against letters, chosen on
                 // the held-back recordings, with a word model that has not seen
                 // their sentences (else it would only remember them).
-                let words = corpus.isEmpty ? nil : Coach.wordModel(corpus: corpus, sentences: cands, vocab: model.vocab)
+                let words = corpus.isEmpty ? nil
+                    : Coach.wordModel(corpus: corpus, sentences: cands, vocab: model.vocab, pronouncer: model.pronouncer)
                 if !corpus.isEmpty, !dev.isEmpty, info.keptPrevious != true || model.freeWeights == nil {
                     Diagnostics.stage("מכוון את התמלול החופשי")
                     let devTexts = Set(dev.map { TextNorm.normalize($0.text) })
                     let fitTexts = bankTexts + fit.map(\.text)
                     let blind = Coach.wordModel(corpus: corpus,
                                                 sentences: fitTexts.filter { !devTexts.contains(TextNorm.normalize($0)) },
-                                                vocab: model.vocab)
+                                                vocab: model.vocab, pronouncer: model.pronouncer)
                     here { model.tuneFreeReading(dev, words: blind) }
                 }
                 // Kept the previous model: it keeps its version number.
@@ -613,7 +626,7 @@ final class Coach: ObservableObject {
         if rescoring { rescoreAgain = true; return }
         let tests = testEntries, cands = candidates, away = away, current = model
         let pace = trainEntries.map { ($0.text, $0.frames) }
-        let corpus = corpus
+        let corpus = corpus, pronouncer = pronouncer
         let set = Coach.testSet(tests)
         let todo = metrics.indices.filter { metrics[$0].testSet != set }.map { ($0, metrics[$0].version) }
         guard !todo.isEmpty else { return }
@@ -627,13 +640,16 @@ final class Coach: ObservableObject {
             for (i, version) in todo {
                 let m: PersonalModel? = models[version]
                     ?? (current?.version == version ? current : nil)
-                    ?? ((try? vault.read(Coach.versionFile(version))) ?? nil).flatMap { try? PersonalModel.from(data: $0) }
+                    ?? ((try? vault.read(Coach.versionFile(version))) ?? nil).flatMap {
+                        try? PersonalModel.from(data: $0, pronouncer: pronouncer)
+                    }
                 guard let m else { continue }
                 if m.lengthPrior == nil { m.lengthPrior = m.lengthPrior(of: pace) }
                 models[version] = m
                 var words: WordModel?
                 if !corpus.isEmpty {
-                    let w = wordModels[m.vocab] ?? Coach.wordModel(corpus: corpus, sentences: cands, vocab: m.vocab)
+                    let w = wordModels[m.vocab]
+                        ?? Coach.wordModel(corpus: corpus, sentences: cands, vocab: m.vocab, pronouncer: m.pronouncer)
                     wordModels[m.vocab] = w
                     words = w
                 }
@@ -687,7 +703,7 @@ final class Coach: ObservableObject {
             judgments = j
         }
         if let d = try? vault.read("model.safetensors") {
-            model = try? PersonalModel.from(data: d)
+            model = try? PersonalModel.from(data: d, pronouncer: pronouncer)
             // Saved before the pace was kept with the model.
             if let m = model, m.lengthPrior == nil {
                 m.lengthPrior = m.lengthPrior(of: trainEntries.map { ($0.text, $0.frames) })
