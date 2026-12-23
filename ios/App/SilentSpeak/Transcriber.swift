@@ -62,8 +62,10 @@ final class Transcriber: ObservableObject {
     private var pending = 0
 
     /// Lets go of the model (about a gigabyte) when no
-    /// transcription is waiting: before training, which needs that memory.
-    /// The next transcription loads it again.
+    /// transcription is waiting: before training, which needs that memory,
+    /// and after an aloud session, before its pieces are encoded (the phone
+    /// cannot hold this model and the lip encoder at once). The next
+    /// transcription loads it again.
     func unload() {
         guard pending == 0, state != .loading, task != nil else { return }
         task = nil

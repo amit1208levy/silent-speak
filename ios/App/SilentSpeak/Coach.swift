@@ -182,6 +182,16 @@ final class Coach: ObservableObject {
         }
     }
 
+    /// Lets go of the encoder (it loads again when next needed): an aloud
+    /// session keeps the transcriber in memory instead, and the phone cannot
+    /// hold both (build 97 was closed by iOS at 3.4 GB). Not while clips are
+    /// waiting for it.
+    func unloadEncoder() {
+        guard pending == 0, encoderTask != nil else { return }
+        encoderTask = nil
+        CrashWatch.shared.doing("מודל הקריאה שוחרר")
+    }
+
     /// The outcome of one queued clip.
     enum Outcome {
         case saved(Entry, Reading?)
@@ -251,22 +261,32 @@ final class Coach: ObservableObject {
         let mouth: Data?
     }
 
-    /// A clip made aloud: cropped and encoded (in order with the queue), but
-    /// not saved; it is saved with save(text:prepared:) once the text is right.
-    func prepare(_ clip: Camera.Clip) async throws -> Prepared {
+    /// A clip made aloud, cut to its mouth crops at once and packed (Mouths)
+    /// while the session goes on; the crops are encoded with prepare(mouth:)
+    /// after the session, once the transcriber has let go of its memory.
+    nonisolated static func mouth(of clip: Camera.Clip) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) { try Mouths.pack(try Coach.crops(clip)) }.value
+    }
+
+    /// Encodes a piece's packed crops (in order with the queue), not saved;
+    /// it is saved with save(text:prepared:) once the text is right.
+    func prepare(mouth: Data) async throws -> Prepared {
         pending += 1
-        let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
         let keep = keepMouths
         let previous = tail
         let job = Task { @MainActor () throws -> Prepared in
             await previous?.value
             defer { self.pending -= 1 }
-            let c = try await crops.value
+            let c = try await Task.detached(priority: .userInitiated) { () throws -> [[UInt8]] in
+                let (frames, bytes) = try Mouths.unpack(mouth)
+                let n = Mouths.side * Mouths.side
+                return (0..<frames).map { Array(bytes[bytes.startIndex + $0 * n ..< bytes.startIndex + ($0 + 1) * n]) }
+            }.value
             let encoder = try await self.loadEncoder()
             let f = try await ModelGate.shared.run {
                 try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
             }
-            return Prepared(features: f, mouth: keep ? await Coach.packed(c) : nil)
+            return Prepared(features: f, mouth: keep ? mouth : nil)
         }
         tail = Task { _ = try? await job.value }
         return try await job.value
