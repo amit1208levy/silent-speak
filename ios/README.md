@@ -51,8 +51,11 @@ from the loudness of the sound; the reading model takes at most 500 frames),
 each piece is transcribed while the talk goes on, with ivrit.ai's Hebrew
 Whisper (large-v3-turbo, Apache-2.0) through WhisperKit, on the GPU (on the CPU Core ML unpacks its weights to over 3 GB), one Core ML model at a time, and at
 the end the person corrects the texts on a sheet (or deletes a piece) and the
-pieces are saved for training with them. Only the piece still being said is
-held in memory.
+pieces are saved for training with them. The phone cannot hold Whisper and the
+lip encoder at once (iOS closed the app at 3.4 GB): during a talk each piece is
+only cut to its mouth crops and packed, and once every piece is transcribed
+Whisper is let go and the crops are encoded; the next talk loads Whisper again.
+Only the piece still being said is held as camera frames.
 
 The Script mode ("תסריט") is the same, with a long text the person pastes and
 reads aloud from a prompter: each piece's transcription is used only to find

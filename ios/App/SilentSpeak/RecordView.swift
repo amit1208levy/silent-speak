@@ -414,7 +414,15 @@ struct RecordView: View {
     /// The aloud mode: the microphone on, and the transcriber loading meanwhile.
     private func voiceOn() {
         camera.enableAudio()
-        if Transcriber.isBundled { Task { try? await transcriber.load() } }
+        loadTranscriber()
+    }
+
+    /// The transcriber in memory, and the lip encoder out of it: the phone
+    /// cannot hold both (see Coach.unloadEncoder).
+    private func loadTranscriber() {
+        guard Transcriber.isBundled else { return }
+        coach.unloadEncoder()
+        Task { try? await transcriber.load() }
     }
 
     /// A tap starts recording and the next tap stops it. A press held while
@@ -490,6 +498,7 @@ struct RecordView: View {
             talk.script = mode == .script ? script : nil
             talk.at = scriptPos
             talk.lastEnd = nil
+            loadTranscriber()
             camera.startRecording(pieces: { clip in addPiece(clip) })
         } else {
             camera.startRecording()
@@ -557,7 +566,7 @@ extension RecordView {
         let sound = clip.audio
         Task {
             do {
-                d.prepared = try await coach.prepare(clip)
+                d.mouth = try await Coach.mouth(of: clip)
             } catch {
                 d.failure = Self.failure(error, text: nil)
             }
@@ -614,6 +623,31 @@ extension RecordView {
             message = "לא שמעתי דיבור. דבר בקול, ונסה שוב."
         } else {
             reviewing = true
+            encodeTalk(talk.drafts)
+        }
+    }
+
+    /// Once every piece is transcribed and cropped, lets go of the
+    /// transcriber and encodes the pieces' crops: the phone cannot hold the
+    /// transcriber and the lip encoder at once (build 97 was closed by iOS
+    /// at 3.4 GB while both were in memory). The next session loads the
+    /// transcriber again.
+    func encodeTalk(_ drafts: [VoiceDraft]) {
+        Task {
+            while drafts.contains(where: { $0.transcribing || ($0.mouth == nil && $0.failure == nil) }) {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            transcriber.unload()
+            CrashWatch.shared.doing("מכין את הווידאו של \(drafts.count) קטעים")
+            for d in drafts where d.prepared == nil && d.failure == nil {
+                // Thrown away meanwhile (the whole talk, or this piece).
+                guard talk.drafts.contains(where: { $0 === d }), let m = d.mouth else { continue }
+                do {
+                    d.prepared = try await coach.prepare(mouth: m)
+                } catch {
+                    d.failure = Self.failure(error, text: nil)
+                }
+            }
         }
     }
 
@@ -673,6 +707,8 @@ final class VoiceDraft: ObservableObject, Identifiable {
     @Published var transcribing = true
     /// Something to tell about the transcription (no sound, failed).
     @Published var note: String?
+    /// The piece's mouth crops, packed (Mouths), until they are encoded.
+    var mouth: Data?
     /// The piece, ready to save (nil while it is being prepared).
     @Published var prepared: Coach.Prepared?
     /// Why the piece cannot be saved (the mouth was not seen well, …).
@@ -844,6 +880,9 @@ struct ScriptEditor: View {
                 Section {
                     TextEditor(text: $draft)
                         .frame(minHeight: 280)
+                    if !draft.isEmpty {
+                        Button("מחק הכל", role: .destructive) { draft = "" }
+                    }
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if !problems.isEmpty {
