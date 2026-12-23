@@ -5,6 +5,7 @@ import SwiftUI
 /// the person's own verdicts in the test tab, and on the test sentences.
 struct TrainView: View {
     @EnvironmentObject var coach: Coach
+    @EnvironmentObject var coaches: Coaches
     @EnvironmentObject var transcriber: Transcriber
     @State private var minutes = 5.0
     @State private var confirmErase = false
@@ -17,6 +18,17 @@ struct TrainView: View {
 
     var body: some View {
         Form {
+            Section {
+                Picker("שפה", selection: Binding(get: { coach.language }, set: { coaches.use($0) })) {
+                    Text("עברית").tag(Language.hebrew)
+                    Text("English").tag(Language.english)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!coaches.canSwitch)
+            } footer: {
+                Text("לכל שפה הקלטות, משפטים ומודל משלה. כל מה שבמסך הזה הוא של השפה שנבחרה.")
+            }
+
             Section("ההקלטות שלך") {
                 LabeledContent("הקלטות אימון", value: "\(coach.trainEntries.count)")
                 LabeledContent("סימונים במבחן", value: "\(coach.judgments.count)")

@@ -1,4 +1,5 @@
 import Foundation
+import LipKit
 import WhisperKit
 
 /// Hebrew speech to text on the phone, to label recordings made aloud:
@@ -75,7 +76,7 @@ final class Transcriber: ObservableObject {
 
     /// What was said, as text. `samples`: 16 kHz mono. One at a time, in the
     /// order asked (the pieces of a long talk come in quick succession).
-    func transcribe(_ samples: [Float]) async throws -> String {
+    func transcribe(_ samples: [Float], language: Language = .hebrew) async throws -> String {
         let previous = tail
         pending += 1
         defer { pending -= 1 }
@@ -83,8 +84,11 @@ final class Transcriber: ObservableObject {
             await previous?.value
             let kit = try await self.load()
             CrashWatch.shared.doing("מתמלל קטע של \(samples.count / 16_000) שניות")
-            // Hebrew, always: this model's language detection is weakened.
-            let options = DecodingOptions(task: .transcribe, language: "he", temperature: 0,
+            // The language is given, never detected: this model's language
+            // detection is weakened. It is a Hebrew model; English is read
+            // less well, but well enough to find the place in a script, and
+            // the person corrects the texts.
+            let options = DecodingOptions(task: .transcribe, language: language.rawValue, temperature: 0,
                                           usePrefillPrompt: true, detectLanguage: false,
                                           skipSpecialTokens: true, withoutTimestamps: true)
             let results = try await ModelGate.shared.run {

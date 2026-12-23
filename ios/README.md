@@ -21,6 +21,16 @@ letters. The Record screen shows the sounds the model saw in Latin letters
 ("shalom"). A model trained before this read letters; the next training makes
 a model of sounds, from scratch.
 
+English: a second language, with its own recordings (a separate vault
+folder), sentences (`sentences/en.txt`), free-reading words
+(`sentences/en_words.txt`, `tools/make_lexicon.py en`), dictionary of sounds
+(`sentences/en_sounds.txt`, `tools/make_en_sounds.py`: the CMU Pronouncing
+Dictionary's phonemes, BSD, pinned; a word not in it is guessed from its
+spelling) and model. The language is chosen on the camera screen or in the
+Train tab (`Coaches` in `Coach.swift` makes the coach of that language); the
+transcriber is told the language (it is a Hebrew model: English comes out less
+well, enough to find the place in a script, and the person corrects the texts).
+
 Mouth crops for a computer: each new recording also keeps its mouth crops
 (`App/SilentSpeak/Mouths.swift`: 96x96 grey per frame, zlib, encrypted in the
 vault like the rest; a switch in the Train tab turns this off), so that more of
