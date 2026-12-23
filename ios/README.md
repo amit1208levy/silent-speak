@@ -49,7 +49,7 @@ person likes (up to ten minutes): the microphone is on in this mode only, the
 talk is cut at its pauses into pieces of up to 20 s (`LipKit/SpeechCuts.swift`,
 from the loudness of the sound; the reading model takes at most 500 frames),
 each piece is transcribed while the talk goes on, with ivrit.ai's Hebrew
-Whisper (large-v3-turbo, Apache-2.0) through WhisperKit, on the GPU (on the CPU Core ML unpacks its weights to over 3 GB), one Core ML model at a time, and at
+Whisper (large-v3-turbo, Apache-2.0) through WhisperKit, on the Neural Engine (on the CPU Core ML unpacks its weights to over 3 GB; on the GPU it ended the app inside Metal's graph framework; iOS prepares it for the Neural Engine once per build, at launch), one Core ML model at a time, and at
 the end the person corrects the texts on a sheet (or deletes a piece) and the
 pieces are saved for training with them. The phone cannot hold Whisper and the
 lip encoder at once (iOS closed the app at 3.4 GB): during a talk each piece is
@@ -99,7 +99,7 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | `LipKit/Sources/lipbench` | Learning curve on saved features, to compare with `grid_curve` numbers in Python. |
 | `App/` | The SwiftUI app. `project.yml` generates the Xcode project (XcodeGen). |
 | `scripts/testflight.sh` | Signs the app and uploads it to TestFlight (run by CI). |
-| `tools/quantize_whisper.py`, `tools/requirements-whisper.txt` | The Hebrew transcriber: converted by CI on macOS (whisperkittools, pinned), the text decoder's weights stored in 8 bits, the audio encoder's in 16 (in 8 bits the GPU unpacked them for each transcription, over 1 GB more for a moment, and iOS closed the app), about 1.5 GB in the app. |
+| `tools/quantize_whisper.py`, `tools/requirements-whisper.txt` | The Hebrew transcriber: converted by CI on macOS (whisperkittools, pinned), its weights stored in 8 bits, about 0.8 GB in the app. |
 | `tools/make_lexicon.py` | Writes `sentences/he_words.txt`, the dictionary of free reading (pinned source, checked by SHA-256). |
 | `tools/convert_encoder.py` | Converts the visual encoder to Core ML (run by CI; about 1 GB of weights, non-commercial licence). |
 

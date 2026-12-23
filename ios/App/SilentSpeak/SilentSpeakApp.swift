@@ -36,6 +36,8 @@ struct SilentSpeakApp: App {
                 coach.moved(active: p == .active, background: p == .background)
             }
             .onChange(of: phase, initial: true) { _, p in CrashWatch.shared.front(p == .active) }
+            // The transcriber, prepared for the Neural Engine once per build.
+            .task { await transcriber.prepareOnce() }
             .task { try? await coach.loadEncoder() }
             .alert("האפליקציה נסגרה באמצע בפעם הקודמת", isPresented: Binding(
                 get: { report != nil }, set: { if !$0 { report = nil } })

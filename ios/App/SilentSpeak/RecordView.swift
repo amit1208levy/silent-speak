@@ -304,7 +304,7 @@ struct RecordView: View {
         } else if transcriber.state == .loading {
             HStack(spacing: 8) {
                 ProgressView()
-                Text("טוען את מודל התמלול… בפעם הראשונה אחרי התקנה זה יכול לקחת עד דקה.")
+                Text("טוען את מודל התמלול… בפעם הראשונה אחרי עדכון זה יכול לקחת כמה דקות.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         } else if transcriber.state == .failed {
