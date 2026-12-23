@@ -557,7 +557,7 @@ extension RecordView {
         let sound = clip.audio
         Task {
             do {
-                d.features = try await coach.prepare(clip)
+                d.prepared = try await coach.prepare(clip)
             } catch {
                 d.failure = Self.failure(error, text: nil)
             }
@@ -623,9 +623,9 @@ extension RecordView {
         guard talk.canSave else { return }
         var saved = 0
         for d in ready {
-            guard let f = d.features else { continue }
+            guard let p = d.prepared else { continue }
             let text = d.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let entry = try? coach.save(text: text, features: f) {
+            if let entry = try? coach.save(text: text, prepared: p) {
                 last = entry
                 saved += 1
             }
@@ -661,7 +661,7 @@ final class Talk: ObservableObject {
     var canSave: Bool {
         let kept = drafts.filter { $0.failure == nil }
         return !kept.isEmpty && kept.allSatisfy {
-            !$0.transcribing && $0.features != nil && Coach.textProblem($0.text) == nil
+            !$0.transcribing && $0.prepared != nil && Coach.textProblem($0.text) == nil
         }
     }
 }
@@ -674,7 +674,7 @@ final class VoiceDraft: ObservableObject, Identifiable {
     /// Something to tell about the transcription (no sound, failed).
     @Published var note: String?
     /// The piece, ready to save (nil while it is being prepared).
-    @Published var features: Features?
+    @Published var prepared: Coach.Prepared?
     /// Why the piece cannot be saved (the mouth was not seen well, …).
     @Published var failure: String?
     /// The text is the script's own words.
@@ -772,7 +772,7 @@ struct VoiceRow: View {
             if !draft.transcribing, !draft.text.isEmpty, let problem = Coach.textProblem(draft.text) {
                 Text(problem).font(.footnote).foregroundStyle(.orange)
             }
-            if draft.features == nil {
+            if draft.prepared == nil {
                 HStack(spacing: 8) {
                     ProgressView()
                     Text("מכין את הווידאו…").font(.footnote).foregroundStyle(.secondary)

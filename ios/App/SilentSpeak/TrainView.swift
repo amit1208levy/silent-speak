@@ -10,6 +10,10 @@ struct TrainView: View {
     @State private var confirmErase = false
     @State private var confirmOld = false
     @State private var fromScratch = false
+    @State private var confirmMouths = false
+    @State private var exporting = false
+    @State private var exported: ExportedFile?
+    @State private var exportNote: String?
 
     var body: some View {
         Form {
@@ -119,6 +123,26 @@ struct TrainView: View {
                 }
             }
 
+            Section {
+                Toggle("לשמור את תמונות הפה מכל הקלטה", isOn: $coach.keepMouths)
+                LabeledContent("הקלטות עם תמונות פה",
+                               value: "\(coach.mouths.count) · \(ByteCountFormatter.string(fromByteCount: coach.mouths.bytes, countStyle: .file))")
+                if exporting {
+                    HStack { ProgressView(); Text("מכין קובץ…").foregroundStyle(.secondary) }
+                } else {
+                    Button("ייצא קובץ למחשב") { export() }
+                        .disabled(coach.mouths.count == 0)
+                }
+                if let exportNote { Text(exportNote).font(.footnote).foregroundStyle(.secondary) }
+                if coach.mouths.count > 0 {
+                    Button("מחק את תמונות הפה (ההקלטות נשארות)", role: .destructive) { confirmMouths = true }
+                }
+            } header: {
+                Text("ייצוא למחשב")
+            } footer: {
+                Text("כל הקלטה חדשה שומרת גם את תמונות הפה שלה (מוצפנות, רק בטלפון), כדי שאפשר יהיה לאמן במחשב גם את מודל הקריאה עצמו. הקלטות ישנות שמרו רק את מה שהמודל הפיק, בלי התמונות. הקובץ המיוצא (zip) אינו מוצפן ויש בו וידאו של הפה שלך: שלח אותו רק למחשב שלך (AirDrop או \"שמור בקבצים\"). הוא נמחק מהטלפון כשסוגרים את חלון השיתוף.")
+            }
+
             Section("עוד") {
                 NavigationLink("כל המשפטים") { SentencesView() }
                 Button("מחק את כל ההקלטות והמודל", role: .destructive) { confirmErase = true }
@@ -126,6 +150,13 @@ struct TrainView: View {
             }
         }
         .navigationTitle("אימון")
+        .confirmationDialog("למחוק את תמונות הפה של \(coach.mouths.count) הקלטות? ההקלטות והמודל נשארים.",
+                            isPresented: $confirmMouths, titleVisibility: .visible) {
+            Button("מחק את תמונות הפה", role: .destructive) { coach.deleteMouths() }
+        }
+        .sheet(item: $exported, onDismiss: { Mouths.clearExports() }) { file in
+            ShareSheet(url: file.url) { exported = nil }
+        }
         .confirmationDialog("למחוק הכול? אי אפשר לשחזר.", isPresented: $confirmErase, titleVisibility: .visible) {
             Button("מחק הכול", role: .destructive) { coach.eraseAll() }
         }
@@ -134,6 +165,21 @@ struct TrainView: View {
             Button("מחק את הישנות", role: .destructive) {
                 coach.deleteOld()
                 fromScratch = true
+            }
+        }
+    }
+
+    private func export() {
+        exporting = true
+        exportNote = nil
+        Task {
+            defer { exporting = false }
+            do {
+                let (url, count) = try await coach.exportMouths()
+                exportNote = "בקובץ \(count) הקלטות."
+                exported = ExportedFile(url: url)
+            } catch {
+                exportNote = "לא הצלחתי להכין את הקובץ."
             }
         }
     }
@@ -166,4 +212,24 @@ struct SentencesView: View {
         }
         .navigationTitle("\(coach.bank.all.count) משפטים")
     }
+}
+
+/// An exported file waiting to be shared.
+struct ExportedFile: Identifiable {
+    let url: URL
+    var id: String { url.path }
+}
+
+/// The system's share sheet (AirDrop, Files, …) for one file.
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    let done: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, _, _, _ in done() }
+        return vc
+    }
+
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }

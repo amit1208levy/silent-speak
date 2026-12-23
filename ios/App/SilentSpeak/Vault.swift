@@ -60,6 +60,14 @@ final class Vault {
         ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasSuffix(suffix) }
     }
 
+    /// How many files end with the suffix, and their size on disk.
+    func usage(suffix: String) -> (count: Int, bytes: Int64) {
+        names(suffix: suffix).reduce((0, Int64(0))) { acc, n in
+            let size = (try? url(n)).flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? 0
+            return (acc.0 + 1, acc.1 + Int64(size))
+        }
+    }
+
     /// Everything, key included: what "delete my data" does.
     func eraseAll() throws {
         try FileManager.default.removeItem(at: root)

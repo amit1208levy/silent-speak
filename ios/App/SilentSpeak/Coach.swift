@@ -80,6 +80,13 @@ final class Coach: ObservableObject {
     @Published private(set) var progress = 0.0
     @Published private(set) var status = ""
     @Published private(set) var storageFailed = false
+    /// Whether each new recording also keeps its mouth crops (Mouths), to
+    /// take to a computer later.
+    @Published var keepMouths = UserDefaults.standard.object(forKey: "keepMouths") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(keepMouths, forKey: "keepMouths") }
+    }
+    /// Recordings whose mouth crops are kept, and their size.
+    @Published private(set) var mouths: (count: Int, bytes: Int64) = (0, 0)
 
     private var vault: Vault?
     private var encoderTask: Task<Encoder, Error>?
@@ -108,9 +115,11 @@ final class Coach: ObservableObject {
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
             .map { Pronouncer(text: $0) }.flatMap { $0.isEmpty ? nil : $0 }
         _ = Self.faceCheckSince
+        Mouths.clearExports()
         do {
             vault = try Vault()
             load()
+            refreshMouths()
             refreshWords()
         } catch {
             storageFailed = true
@@ -210,6 +219,7 @@ final class Coach: ObservableObject {
     func enqueue(_ clip: Camera.Clip, text: String?, done: @escaping @MainActor (Outcome) -> Void) {
         pending += 1
         let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
+        let keep = text != nil && keepMouths
         let previous = tail
         tail = Task { @MainActor in
             await previous?.value
@@ -221,7 +231,8 @@ final class Coach: ObservableObject {
                     try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
                 }
                 if let text {
-                    let reading = try self.add(text: text, features: f)
+                    let mouth = keep ? await Coach.packed(c) : nil
+                    let reading = try self.add(text: text, features: f, mouth: mouth)
                     guard let entry = self.entries.last else { throw Failure.noEncoder }
                     done(.saved(entry, reading))
                 } else {
@@ -233,28 +244,37 @@ final class Coach: ObservableObject {
         }
     }
 
+    /// A clip made aloud, ready to save: its features and, when they are
+    /// kept, its packed mouth crops.
+    struct Prepared {
+        let features: Features
+        let mouth: Data?
+    }
+
     /// A clip made aloud: cropped and encoded (in order with the queue), but
-    /// not saved; it is saved with save(text:features:) once the text is right.
-    func prepare(_ clip: Camera.Clip) async throws -> Features {
+    /// not saved; it is saved with save(text:prepared:) once the text is right.
+    func prepare(_ clip: Camera.Clip) async throws -> Prepared {
         pending += 1
         let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
+        let keep = keepMouths
         let previous = tail
-        let job = Task { @MainActor () throws -> Features in
+        let job = Task { @MainActor () throws -> Prepared in
             await previous?.value
             defer { self.pending -= 1 }
             let c = try await crops.value
             let encoder = try await self.loadEncoder()
-            return try await ModelGate.shared.run {
+            let f = try await ModelGate.shared.run {
                 try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
             }
+            return Prepared(features: f, mouth: keep ? await Coach.packed(c) : nil)
         }
         tail = Task { _ = try? await job.value }
         return try await job.value
     }
 
     /// Saves a clip made aloud, with the text as corrected.
-    func save(text: String, features: Features) throws -> Entry {
-        _ = try add(text: text, features: features)
+    func save(text: String, prepared: Prepared) throws -> Entry {
+        _ = try add(text: text, features: prepared.features, mouth: prepared.mouth)
         guard let entry = entries.last else { throw Failure.noEncoder }
         return entry
     }
@@ -281,11 +301,19 @@ final class Coach: ObservableObject {
         return try MouthCrop.crops(frames: clip.frames, points: clip.points)
     }
 
-    /// Saves a recording and, when there is a model, says what it read.
-    func add(text: String, features: Features) throws -> Reading? {
+    /// Packed mouth crops (Mouths), off the main thread; nil if they cannot
+    /// be packed (the recording is still saved, without them).
+    nonisolated static func packed(_ crops: [[UInt8]]) async -> Data? {
+        await Task.detached(priority: .utility) { try? Mouths.pack(crops) }.value
+    }
+
+    /// Saves a recording (with its mouth crops, when given) and, when there
+    /// is a model, says what it read.
+    func add(text: String, features: Features, mouth: Data? = nil) throws -> Reading? {
         guard let vault else { throw Failure.noEncoder }
         let r = Recording(text: text, features: features)
         try vault.write(try r.toData(), as: "\(r.id).rec")
+        if let mouth, (try? vault.write(mouth, as: "\(r.id).mouth")) != nil { refreshMouths() }
         entries.append(Entry(id: r.id, text: r.text, date: r.date, frames: features.frames))
         try saveIndex()
         let reading = read(features, truth: r.isTest ? text : nil)
@@ -373,6 +401,8 @@ final class Coach: ObservableObject {
 
     func delete(_ entry: Entry) {
         try? vault?.delete("\(entry.id).rec")
+        try? vault?.delete("\(entry.id).mouth")
+        refreshMouths()
         entries.removeAll { $0.id == entry.id }
         try? saveIndex()
         refreshWords()
@@ -398,7 +428,11 @@ final class Coach: ObservableObject {
     func deleteOld() {
         guard !training else { return }
         let old = oldEntries
-        for e in old { try? vault?.delete("\(e.id).rec") }
+        for e in old {
+            try? vault?.delete("\(e.id).rec")
+            try? vault?.delete("\(e.id).mouth")
+        }
+        refreshMouths()
         let ids = Set(old.map(\.id))
         entries.removeAll { ids.contains($0.id) }
         try? saveIndex()
@@ -417,6 +451,24 @@ final class Coach: ObservableObject {
         wordsKey = ""
         vault = try? Vault()
         storageFailed = vault == nil
+        refreshMouths()
+    }
+
+    // MARK: mouth crops
+
+    func refreshMouths() { mouths = vault?.usage(suffix: ".mouth") ?? (0, 0) }
+
+    /// Every recording's mouth crops in one zip, to share (see Mouths.export).
+    func exportMouths() async throws -> (url: URL, count: Int) {
+        guard let vault else { throw Failure.noEncoder }
+        let es = entries
+        return try await Task.detached(priority: .userInitiated) { try Mouths.export(es, from: vault) }.value
+    }
+
+    /// Deletes the kept mouth crops; the recordings themselves stay.
+    func deleteMouths() {
+        for n in vault?.names(suffix: ".mouth") ?? [] { try? vault?.delete(n) }
+        refreshMouths()
     }
 
     // MARK: training
