@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: key
-        run: echo "key=whisper-${MODEL_REVISION}-${TOOLS_COMMIT}-${{ hashFiles('ios/tools/requirements-whisper.txt', 'ios/tools/quantize_whisper.py', 'ios/tools/convert_whisper.py') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=whisper-encoder16-${MODEL_REVISION}-${TOOLS_COMMIT}-${{ hashFiles('ios/tools/requirements-whisper.txt', 'ios/tools/quantize_whisper.py', 'ios/tools/convert_whisper.py') }}" >> "$GITHUB_OUTPUT"
       - id: cache
         uses: actions/cache@v4
         with:
@@ -124,8 +124,12 @@ jobs:
           for m in MelSpectrogram AudioEncoder TextDecoder; do
             pkg="$(find "$RUNNER_TEMP/out" -maxdepth 3 -name "$m.mlpackage" | head -1)"
             test -n "$pkg" || { echo "::error::$m.mlpackage was not made"; exit 1; }
-            # The two big parts in 8 bits: half the size in the app.
-            if [ "$m" != MelSpectrogram ]; then
+            # The text decoder in 8 bits: half its size in the app. Not the
+            # audio encoder: on the GPU Core ML unpacks 8-bit weights to 16
+            # bits for each transcription, about 1.3 GB more for a moment,
+            # and iOS closed the app (build 99, 3.3 GB). In 16 bits it is
+            # larger in the app but stays the same size in memory.
+            if [ "$m" = TextDecoder ]; then
               python ios/tools/quantize_whisper.py "$pkg" "$RUNNER_TEMP/$m.mlpackage"
               pkg="$RUNNER_TEMP/$m.mlpackage"
             fi

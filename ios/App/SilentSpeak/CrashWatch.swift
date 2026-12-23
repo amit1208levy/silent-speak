@@ -5,7 +5,7 @@ import os
 /// Why the app stopped suddenly the last time, for the person to copy and
 /// send. Two sources:
 /// - A small note of what the app was doing, written whenever that changes
-///   and every few seconds while it is in front, with its memory: if the
+///   and every second while it is in front, with its memory: if the
 ///   app stopped while in front, the note is the last thing it did. (iOS
 ///   ends an app that uses too much memory without any crash report.)
 /// - iOS's own crash reports (MetricKit), delivered at the next launch: the
@@ -62,7 +62,9 @@ final class CrashWatch: NSObject, MXMetricManagerSubscriber, @unchecked Sendable
         write()
         MXMetricManager.shared.add(self)
         let t = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        t.schedule(deadline: .now() + 3, repeating: 3)
+        // Every second: a transcription can take the app from 1.5 GB to more
+        // than iOS allows within a few seconds.
+        t.schedule(deadline: .now() + 1, repeating: 1)
         t.setEventHandler { [weak self] in self?.sample() }
         t.resume()
         timer = t

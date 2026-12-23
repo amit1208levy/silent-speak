@@ -99,7 +99,7 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | `LipKit/Sources/lipbench` | Learning curve on saved features, to compare with `grid_curve` numbers in Python. |
 | `App/` | The SwiftUI app. `project.yml` generates the Xcode project (XcodeGen). |
 | `scripts/testflight.sh` | Signs the app and uploads it to TestFlight (run by CI). |
-| `tools/quantize_whisper.py`, `tools/requirements-whisper.txt` | The Hebrew transcriber: converted by CI on macOS (whisperkittools, pinned), its weights stored in 8 bits, about 0.8 GB in the app. |
+| `tools/quantize_whisper.py`, `tools/requirements-whisper.txt` | The Hebrew transcriber: converted by CI on macOS (whisperkittools, pinned), the text decoder's weights stored in 8 bits, the audio encoder's in 16 (in 8 bits the GPU unpacked them for each transcription, over 1 GB more for a moment, and iOS closed the app), about 1.5 GB in the app. |
 | `tools/make_lexicon.py` | Writes `sentences/he_words.txt`, the dictionary of free reading (pinned source, checked by SHA-256). |
 | `tools/convert_encoder.py` | Converts the visual encoder to Core ML (run by CI; about 1 GB of weights, non-commercial licence). |
 

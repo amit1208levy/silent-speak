@@ -24,7 +24,10 @@ final class Transcriber: ObservableObject {
     /// and was closed by iOS (build 91). On the GPU it takes about 1 GB. A
     /// transcription on the GPU once ended the app inside Metal's graph
     /// framework (build 86); since then Core ML models run one at a time
-    /// (ModelGate).
+    /// (ModelGate). The audio encoder is kept in 16 bits (only the text
+    /// decoder in 8): its 8-bit weights were unpacked on the GPU for each
+    /// transcription, and the app went from 1.5 GB to over 3.3 GB for a
+    /// moment and was closed by iOS (build 99).
     static let compute = ModelComputeOptions(melCompute: .cpuOnly,
                                              audioEncoderCompute: .cpuAndGPU,
                                              textDecoderCompute: .cpuAndGPU)
@@ -90,6 +93,7 @@ final class Transcriber: ObservableObject {
             let results = try await ModelGate.shared.run {
                 try await kit.transcribe(audioArray: samples, decodeOptions: options)
             }
+            CrashWatch.shared.doing("התמלול הסתיים")
             return results.map(\.text).joined(separator: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
