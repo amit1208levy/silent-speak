@@ -691,3 +691,69 @@ private final class Counter: @unchecked Sendable {
         #expect(FreeReading.read(rows("karati sefer"), outputs: v.count + 1, words: words).first == "קראתי ספר")
     }
 }
+
+@Suite struct EnglishTests {
+    static let p = Pronouncer(text: "hello həlɵ\nworld wɝld\nread rɛd\nred rɛd\ni ɐ\nbook bʊk", language: .english)
+
+    @Test func wordsAndGuesses() {
+        #expect(Self.p.vocab == Pronouncer.englishVocab)
+        #expect(Self.p.sounds(of: "Hello, world!") == "həlɵ wɝld")
+        #expect(Self.p.word("ship") == "ʃɪp")
+        #expect(Self.p.word("cake") == "kæk")
+        #expect(Self.p.word("city") == "sɪti")
+        #expect(Self.p.word("12") == "")
+        for w in ["through", "knight", "queen", "xylophone", "rhythm"] {
+            #expect(Self.p.word(w).allSatisfy { Pronouncer.englishSounds.contains(String($0)) })
+        }
+        #expect(Self.p.shown("hɵm") == "hoʊm")
+    }
+
+    @Test func letters() {
+        #expect(Script(text: "I need 2 apples").problems(.english) == ["2"])
+        #expect(Script(text: "שלום world").problems(.english) == ["שלום"])
+        #expect(Script(text: "שלום world").problems(.hebrew) == ["world"])
+    }
+
+    @Test func modelsKeepTheirLanguage() throws {
+        let v = Pronouncer.englishVocab
+        let m = PersonalModel(vocab: v, head: Head(outputs: v.count + 1, inputSize: 8, hiddenSize: 4), pronouncer: Self.p)
+        #expect(m.spelled("hello world") == "həlɵ wɝld")
+        let back = try PersonalModel.from(data: m.toData(), pronouncer: Self.p)
+        #expect(back.pronouncer?.language == .english)
+        // Not with the Hebrew dictionary, nor a Hebrew model with the English one.
+        #expect(throws: ModelError.self) { try PersonalModel.from(data: m.toData(), pronouncer: PronouncerTests.p) }
+        let hv = Pronouncer.vocab
+        let he = PersonalModel(vocab: hv, head: Head(outputs: hv.count + 1, inputSize: 8, hiddenSize: 4),
+                               pronouncer: PronouncerTests.p)
+        #expect(throws: ModelError.self) { try PersonalModel.from(data: he.toData(), pronouncer: Self.p) }
+    }
+
+    @Test func freeReadingInEnglish() {
+        let v = Pronouncer.englishVocab
+        let words = WordModel(corpus: [("red", 100), ("read", 50), ("i", 200), ("book", 30)],
+                              sentences: ["i read", "red book"], vocab: v, pronouncer: Self.p)
+        func id(_ s: Character) -> Int { v.firstIndex(of: String(s))! + 1 }
+        func rows(_ said: String) -> [Float] {
+            var r = [[Int: Float]]()
+            for c in said { r += FreeReadingTests.say(c == " " ? 1 : id(c)) }
+            return FreeReadingTests.frames(r, outputs: v.count + 1)
+        }
+        #expect(FreeReading.read(rows("ɐ rɛd"), outputs: v.count + 1, words: words).first == "i read")
+        #expect(FreeReading.read(rows("rɛd bʊk"), outputs: v.count + 1, words: words).first == "red book")
+    }
+
+    @Test func theRealDictionary() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../sentences")
+        let p = Pronouncer(text: try String(contentsOf: dir.appendingPathComponent("en_sounds.txt"), encoding: .utf8),
+                           language: .english)
+        let sounds = Set(Pronouncer.englishSounds.joined().unicodeScalars)
+        #expect(p.lexicon.count > 30000)
+        #expect(p.lexicon.values.allSatisfy { $0.unicodeScalars.allSatisfy(sounds.contains) })
+        let bank = SentenceBank(text: try String(contentsOf: dir.appendingPathComponent("en.txt"), encoding: .utf8))
+        #expect(bank.all.count > 400)
+        let missing = Set(bank.all.flatMap { TextNorm.normalize($0).split(separator: " ").map(String.init) })
+            .filter { p.lexicon[$0] == nil }
+        #expect(missing.isEmpty, "not in en_sounds.txt: \(missing.sorted().prefix(20))")
+        #expect(p.sounds(of: "Good morning") == "gʊd mɔrnɪŋ")
+    }
+}

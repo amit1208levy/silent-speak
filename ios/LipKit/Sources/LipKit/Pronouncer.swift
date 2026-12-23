@@ -1,21 +1,48 @@
-// How Hebrew text sounds. Lips show sounds, not spelling: Hebrew is written
-// without most of its vowels, though they are the most visible part of
-// speech, and several letters sound alike (כ and ח, ט and ת, ס and שׂ). A
-// reading model that learns sounds learns what the lips show; free reading
-// turns the sounds back into words with the dictionary.
+// How text sounds, in Hebrew or English. Lips show sounds, not spelling:
+// Hebrew is written without most of its vowels, though they are the most
+// visible part of speech, and several letters sound alike (כ and ח, ט and ת,
+// ס and שׂ); English spelling is far from its sounds. A reading model that
+// learns sounds learns what the lips show; free reading turns the sounds
+// back into words with the dictionary.
 import Foundation
 
+/// The language a personal model reads. Each has its own recordings,
+/// sentences, dictionary and model.
+public enum Language: String, Codable, CaseIterable, Sendable {
+    case hebrew = "he"
+    case english = "en"
+
+    /// Whether a normalised (TextNorm) character is a letter of the language.
+    public func isLetter(_ s: Unicode.Scalar) -> Bool {
+        switch self {
+        case .hebrew: return (0x05D0...0x05EA).contains(s.value)
+        case .english: return ("a"..."z").contains(s)
+        }
+    }
+
+    public var isRTL: Bool { self == .hebrew }
+}
+
 public final class Pronouncer: @unchecked Sendable {
-    /// The sounds, one character each (the same list as ios/tools/make_sounds.py).
+    /// The Hebrew sounds, one character each (the same list as ios/tools/make_sounds.py).
     public static let sounds: [String] = "aeioubvgdhzχtjklmnspfʦrʃʤʧʒw".map(String.init)
-    /// A reading model's outputs: a space between words, then the sounds.
+    /// A Hebrew reading model's outputs: a space between words, then the sounds.
     public static let vocab: [String] = [" "] + sounds
+    /// The English sounds: the CMU dictionary's phonemes, one character each,
+    /// diphthongs too (the same list as ios/tools/make_en_sounds.py).
+    public static let englishSounds: [String] = "ɑæʌəɔɷɐɛɝɘɪiɵɞʊubʧdðfghʤklmnŋprsʃtθvwjzʒ".map(String.init)
+    public static let englishVocab: [String] = [" "] + englishSounds
+
+    public let language: Language
+    /// This language's reading model outputs.
+    public var vocab: [String] { language == .english ? Self.englishVocab : Self.vocab }
 
     /// Normalised word (TextNorm) to its sounds.
     let lexicon: [String: String]
 
-    /// - text: he_sounds.txt, "word sounds" per line, # for comments.
-    public init(text: String) {
+    /// - text: he_sounds.txt (en_sounds.txt), "word sounds" per line, # for comments.
+    public init(text: String, language: Language = .hebrew) {
+        self.language = language
         var lexicon = [String: String]()
         for line in text.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
             let parts = line.split(separator: " ")
@@ -33,11 +60,12 @@ public final class Pronouncer: @unchecked Sendable {
             .filter { !$0.isEmpty }.joined(separator: " ")
     }
 
-    /// The sounds of one normalised word: from the dictionary, else as a
-    /// prefix (ו, ה, ב, ל…) and a word of the dictionary, else guessed
+    /// The sounds of one normalised word: from the dictionary, else (Hebrew)
+    /// as a prefix (ו, ה, ב, ל…) and a word of the dictionary, else guessed
     /// from its letters.
     public func word(_ w: String) -> String {
         if let s = lexicon[w] { return s }
+        if language == .english { return Self.guessEnglish(Array(w)) }
         let letters = Array(w)
         for k in 1...3 where letters.count - k >= 2 {
             let head = letters[..<k]
@@ -47,6 +75,17 @@ public final class Pronouncer: @unchecked Sendable {
             }
         }
         return Self.guess(letters)
+    }
+
+    /// Sounds as shown to the person: Hebrew in Latin letters (shalom), English
+    /// in IPA with its diphthongs written out.
+    public func shown(_ sounds: String) -> String {
+        language == .english ? Self.englishShown(sounds) : Self.romanized(sounds)
+    }
+
+    public static func englishShown(_ sounds: String) -> String {
+        let two: [Character: String] = ["ɷ": "aʊ", "ɐ": "aɪ", "ɘ": "eɪ", "ɵ": "oʊ", "ɞ": "ɔɪ"]
+        return sounds.map { two[$0] ?? String($0) }.joined()
     }
 
     /// Sounds in Latin letters, for showing them: shalom, not ʃalom.
@@ -106,6 +145,41 @@ public final class Pronouncer: @unchecked Sendable {
                     lastWasConsonant = false
                 }
             }
+        }
+        return out
+    }
+
+    /// An English word not in the dictionary, from its spelling: a rough
+    /// guess (letter pairs first, a silent final e, c and g soft before e,
+    /// i and y). Digits are not said.
+    static func guessEnglish(_ letters: [Character]) -> String {
+        let pairs: [String: String] = [
+            "sh": "ʃ", "ch": "ʧ", "th": "θ", "ph": "f", "ng": "ŋ", "ck": "k", "wh": "w", "qu": "kw",
+            "ee": "i", "ea": "i", "oo": "u", "ou": "ɷ", "ow": "ɵ", "ai": "ɘ", "ay": "ɘ", "oa": "ɵ",
+            "oi": "ɞ", "oy": "ɞ", "au": "ɔ", "aw": "ɔ", "er": "ɝ", "ir": "ɝ", "ur": "ɝ", "ar": "ɑr", "or": "ɔr",
+        ]
+        let single: [Character: String] = [
+            "a": "æ", "b": "b", "d": "d", "e": "ɛ", "f": "f", "h": "h", "i": "ɪ", "j": "ʤ", "k": "k", "l": "l",
+            "m": "m", "n": "n", "o": "ɑ", "p": "p", "q": "k", "r": "r", "s": "s", "t": "t", "u": "ʌ", "v": "v",
+            "w": "w", "x": "ks", "z": "z",
+        ]
+        var out = "", i = 0
+        while i < letters.count {
+            let c = letters[i], next: Character? = i + 1 < letters.count ? letters[i + 1] : nil
+            if let n = next, let s = pairs[String([c, n])] {
+                out += s
+                i += 2
+                continue
+            }
+            let last = i == letters.count - 1
+            switch c {
+            case "e" where last && letters.count > 2: break                        // silent final e
+            case "c": out += next.map { "eiy".contains($0) } == true ? "s" : "k"
+            case "g": out += next.map { "eiy".contains($0) } == true ? "ʤ" : "g"
+            case "y": out += i == 0 ? "j" : (last ? "i" : "ɪ")
+            default: if let s = single[c] { out += s }
+            }
+            i += 1
         }
         return out
     }
