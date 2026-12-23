@@ -58,20 +58,21 @@ enum Mouths {
         let date: Date
         let frames: Int
         let test: Bool
+        let language: String
     }
 
     /// Writes every recording that has its mouth crops into one zip in the
     /// app's temporary folder: clips.json (texts) and one .npy per recording.
     /// The zip is not encrypted; it is deleted when sharing is over (and at
     /// the next launch, if the app was closed meanwhile).
-    static func export(_ entries: [Coach.Entry], from vault: Vault) throws -> (url: URL, count: Int) {
+    static func export(_ entries: [Coach.Entry], language: Language, from vault: Vault) throws -> (url: URL, count: Int) {
         clearExports()
         let fm = FileManager.default
         let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current,
                                                 formatOptions: [.withFullDate, .withTime])
             .replacingOccurrences(of: ":", with: "")
         let work = exportRoot.appendingPathComponent("work", isDirectory: true)
-        let dir = work.appendingPathComponent("SilentSpeak-\(stamp)", isDirectory: true)
+        let dir = work.appendingPathComponent("SilentSpeak-\(language.rawValue)-\(stamp)", isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true,
                                attributes: [.protectionKey: FileProtectionType.complete])
         defer { try? fm.removeItem(at: work) }
@@ -83,7 +84,8 @@ enum Mouths {
                 let file = "\(e.id).npy"
                 try npy(frames: frames, bytes: bytes).write(to: dir.appendingPathComponent(file),
                                                              options: [.atomic, .completeFileProtection])
-                listed.append(Listed(file: file, text: e.text, date: e.date, frames: frames, test: e.isTest))
+                listed.append(Listed(file: file, text: e.text, date: e.date, frames: frames, test: e.isTest,
+                                     language: language.rawValue))
             }
         }
         let enc = JSONEncoder()

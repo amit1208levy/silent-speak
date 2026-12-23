@@ -38,6 +38,15 @@ targets:
       # (ios/tools/make_sounds.py; CC BY-SA 4.0).
       - path: ../../sentences/he_sounds.txt
         buildPhase: resources
+      # The same for English: sentences, words and how often each is said
+      # (ios/tools/make_lexicon.py en; CC BY-SA 4.0), how they sound
+      # (ios/tools/make_en_sounds.py; CMU Pronouncing Dictionary, BSD).
+      - path: ../../sentences/en.txt
+        buildPhase: resources
+      - path: ../../sentences/en_words.txt
+        buildPhase: resources
+      - path: ../../sentences/en_sounds.txt
+        buildPhase: resources
       # The Hebrew transcriber, compiled for WhisperKit by CI (the whisper
       # job); copied in as a folder. Absent in a local build without it.
       - path: Whisper

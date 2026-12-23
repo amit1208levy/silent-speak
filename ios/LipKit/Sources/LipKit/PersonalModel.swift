@@ -75,7 +75,7 @@ public enum ModelError: Error {
 public final class PersonalModel {
     public let vocab: [String]            // vocab[i] is output i + 1; output 0 is blank
     public let head: Head
-    /// Set when the model reads sounds (Pronouncer.vocab), not letters.
+    /// Set when the model reads sounds (the pronouncer's vocab), not letters.
     public let pronouncer: Pronouncer?
     public var version: Int
     /// This person's pace, for reading; nil until known.
@@ -199,7 +199,10 @@ public final class PersonalModel {
             "vocab": vocabJSON, "version": String(version),
             "input": String(head.inputSize), "hidden": String(head.hiddenSize),
         ]
-        if pronouncer != nil { meta["units"] = "sounds" }
+        if let p = pronouncer {
+            meta["units"] = "sounds"
+            meta["language"] = p.language.rawValue
+        }
         if let p = lengthPrior {
             meta["lengthMean"] = String(p.mean)
             meta["lengthSpread"] = String(p.spread)
@@ -219,6 +222,10 @@ public final class PersonalModel {
         else { throw ModelError.badFile }
         let sounds = meta["units"] == "sounds"
         if sounds && pronouncer == nil { throw ModelError.badFile }
+        // A model of another language's sounds (models before English: Hebrew).
+        if sounds, let p = pronouncer, (meta["language"] ?? Language.hebrew.rawValue) != p.language.rawValue {
+            throw ModelError.badFile
+        }
         let head = Head(outputs: vocab.count + 1, inputSize: input, hiddenSize: hidden)
         try head.update(parameters: ModuleParameters.unflattened(arrays), verify: .all)
         Compute.run { eval(head) }

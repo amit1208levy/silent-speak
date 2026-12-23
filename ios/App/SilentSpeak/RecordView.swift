@@ -61,6 +61,15 @@ struct RecordView: View {
     @AppStorage("script.pos") private var scriptPos = 0
     @State private var script = Script(text: "")
     @State private var editingScript = false
+    @EnvironmentObject var coaches: Coaches
+
+    /// Each language keeps its own script (the view is made again when the
+    /// language changes; the choice is saved before that).
+    init() {
+        let english = UserDefaults.standard.string(forKey: "language") == Language.english.rawValue
+        _scriptText = AppStorage(wrappedValue: "", english ? "script.text.en" : "script.text")
+        _scriptPos = AppStorage(wrappedValue: 0, english ? "script.pos.en" : "script.pos")
+    }
 
     var body: some View {
         ScrollView {
@@ -128,6 +137,20 @@ struct RecordView: View {
                 .background(.bar)
         }
         .navigationTitle("מצלמה")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Picker("שפה", selection: Binding(get: { coach.language }, set: { coaches.use($0) })) {
+                        Text("עברית").tag(Language.hebrew)
+                        Text("English").tag(Language.english)
+                    }
+                } label: {
+                    Label(coach.language == .hebrew ? "עברית" : "English", systemImage: "globe")
+                        .labelStyle(.titleAndIcon)
+                }
+                .disabled(camera.recording || reviewing || !coaches.canSwitch)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         // Asked for while the mouth was not yet seen well: start as soon as it is.
         .onChange(of: canRecord) { _, can in
@@ -149,7 +172,8 @@ struct RecordView: View {
             script = Script(text: scriptText)
             camera.showMouth = showMouth
             camera.showPoints = showPoints
-            if sentence.isEmpty, mode == .train { sentence = coach.prompt(test: false) }
+            // Empty, or a sentence of the other language.
+            if mode == .train, !coach.bank.all.contains(sentence) { sentence = coach.prompt(test: false) }
             camera.autoStop = { armed = false; if camera.recording { stop() } }
             camera.start()
         }
@@ -167,7 +191,7 @@ struct RecordView: View {
             // A fix in the text keeps the place (about); a new text starts over.
             scriptPos = min(scriptPos, script.words.count)
         }
-        .sheet(isPresented: $editingScript) { ScriptEditor(text: $scriptText) }
+        .sheet(isPresented: $editingScript) { ScriptEditor(text: $scriptText, language: coach.language) }
     }
 
     private var faceLabel: String {
@@ -273,6 +297,7 @@ struct RecordView: View {
                     .buttonStyle(.borderedProminent)
             } else {
                 ScriptPrompter(script: script, position: $scriptPos, recording: camera.recording)
+                    .environment(\.layoutDirection, coach.language.isRTL ? .rightToLeft : .leftToRight)
                 if camera.recording {
                     Text("סיימת שורה? הקש על הטקסט כדי לעבור לשורה הבאה.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -496,6 +521,7 @@ struct RecordView: View {
         if mode.aloud {
             talk.drafts = []
             talk.script = mode == .script ? script : nil
+            talk.language = coach.language
             talk.at = scriptPos
             talk.lastEnd = nil
             loadTranscriber()
@@ -584,7 +610,7 @@ extension RecordView {
                 return
             }
             do {
-                d.text = try await transcriber.transcribe(sound)
+                d.text = try await transcriber.transcribe(sound, language: talk.language)
                 if d.text.isEmpty { d.note = "לא זיהיתי מילים. כתוב מה אמרת, או מחק." }
             } catch {
                 d.note = "התמלול לא הצליח. כתוב מה אמרת."
@@ -679,6 +705,8 @@ final class Talk: ObservableObject {
     /// The script mode: the text, where in it the next piece is looked for,
     /// and where the last piece placed ended.
     var script: Script?
+    /// The language the pieces are said in.
+    var language = Language.hebrew
     var at = 0
     var lastEnd: Int?
     /// A change in any piece is a change here (for the save button).
@@ -695,7 +723,7 @@ final class Talk: ObservableObject {
     var canSave: Bool {
         let kept = drafts.filter { $0.failure == nil }
         return !kept.isEmpty && kept.allSatisfy {
-            !$0.transcribing && $0.prepared != nil && Coach.textProblem($0.text) == nil
+            !$0.transcribing && $0.prepared != nil && Coach.textProblem($0.text, language: language) == nil
         }
     }
 }
@@ -740,7 +768,7 @@ struct VoiceListSheet: View {
                 }
                 Section {
                     ForEach(Array(talk.drafts.enumerated()), id: \.element.id) { i, d in
-                        VoiceRow(number: i + 1, draft: d) {
+                        VoiceRow(number: i + 1, draft: d, language: talk.language) {
                             talk.drafts.removeAll { $0 === d }
                         }
                     }
@@ -769,6 +797,7 @@ struct VoiceListSheet: View {
 struct VoiceRow: View {
     let number: Int
     @ObservedObject var draft: VoiceDraft
+    var language = Language.hebrew
     let delete: () -> Void
 
     var body: some View {
@@ -798,6 +827,7 @@ struct VoiceRow: View {
                 }
             }
             TextField("מה אמרת", text: $draft.text, axis: .vertical)
+                .environment(\.layoutDirection, language.isRTL ? .rightToLeft : .leftToRight)
                 .font(.title3)
                 .lineLimit(1...6)
                 .disabled(draft.transcribing)
@@ -805,7 +835,7 @@ struct VoiceRow: View {
                 Label("מהטקסט", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green)
             }
             if let note = draft.note { Text(note).font(.footnote).foregroundStyle(.orange) }
-            if !draft.transcribing, !draft.text.isEmpty, let problem = Coach.textProblem(draft.text) {
+            if !draft.transcribing, !draft.text.isEmpty, let problem = Coach.textProblem(draft.text, language: language) {
                 Text(problem).font(.footnote).foregroundStyle(.orange)
             }
             if draft.prepared == nil {
@@ -870,15 +900,17 @@ struct ScriptPrompter: View {
 /// The script's text, pasted or typed. It stays on the phone.
 struct ScriptEditor: View {
     @Binding var text: String
+    var language = Language.hebrew
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
 
     var body: some View {
-        let problems = Script(text: draft).problems
+        let problems = Script(text: draft).problems(language)
         NavigationStack {
             Form {
                 Section {
                     TextEditor(text: $draft)
+                        .environment(\.layoutDirection, language.isRTL ? .rightToLeft : .leftToRight)
                         .frame(minHeight: 280)
                     if !draft.isEmpty {
                         Button("מחק הכל", role: .destructive) { draft = "" }
@@ -888,7 +920,8 @@ struct ScriptEditor: View {
                         if !problems.isEmpty {
                             Text("מילים שהמודל לא יכול ללמוד כמו שהן: \(problems.prefix(10).joined(separator: ", "))"
                                  + (problems.count > 10 ? " ועוד" : "")
-                                 + ". כתוב מספרים במילים, ומילים בלועזית באותיות עבריות.")
+                                 + (language == .hebrew ? ". כתוב מספרים במילים, ומילים בלועזית באותיות עבריות."
+                                    : ". כתוב מספרים במילים, והכל באותיות אנגליות."))
                                 .foregroundStyle(.orange)
                         }
                         Text("טקסט ארוך, כמו פרק מספר או כתבה. שורות נגמרות בנקודה או בירידת שורה. הטקסט נשמר רק בטלפון.")

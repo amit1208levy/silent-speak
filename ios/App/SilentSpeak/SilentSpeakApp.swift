@@ -1,9 +1,10 @@
+import LipKit
 import SwiftUI
 import UIKit
 
 @main
 struct SilentSpeakApp: App {
-    @StateObject private var coach = Coach()
+    @StateObject private var coaches = Coaches()
     @StateObject private var camera = Camera()
     @StateObject private var transcriber = Transcriber()
     @Environment(\.scenePhase) private var phase
@@ -22,7 +23,10 @@ struct SilentSpeakApp: App {
     var body: some Scene {
         WindowGroup {
             Tabs()
-            .environmentObject(coach)
+            // Everything is made again for another language.
+            .id(coaches.current.language)
+            .environmentObject(coaches)
+            .environmentObject(coaches.current)
             .environmentObject(camera)
             .environmentObject(transcriber)
             .environment(\.layoutDirection, .rightToLeft)
@@ -33,10 +37,10 @@ struct SilentSpeakApp: App {
                 if p == .active { camera.start() } else if p == .background, !camera.recording { camera.stop() }
                 // Training leaves the GPU as soon as the app is not active:
                 // iOS ends an iPhone app that uses the GPU in the background.
-                coach.moved(active: p == .active, background: p == .background)
+                coaches.current.moved(active: p == .active, background: p == .background)
             }
             .onChange(of: phase, initial: true) { _, p in CrashWatch.shared.front(p == .active) }
-            .task { try? await coach.loadEncoder() }
+            .task { try? await coaches.current.loadEncoder() }
             .alert("האפליקציה נסגרה באמצע בפעם הקודמת", isPresented: Binding(
                 get: { report != nil }, set: { if !$0 { report = nil } })
             ) {

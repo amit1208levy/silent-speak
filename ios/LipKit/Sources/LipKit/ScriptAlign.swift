@@ -47,10 +47,13 @@ public struct Script: Sendable, Equatable {
 
     /// The words that cannot be learnt as they are (digits, letters other
     /// than Hebrew), to fix in the text.
-    public var problems: [String] {
+    public var problems: [String] { problems(.hebrew) }
+
+    /// The same, for a model of this language (digits, other letters).
+    public func problems(_ language: Language) -> [String] {
         var seen = Set<String>()
         return words.filter { w in
-            w.unicodeScalars.contains { !(0x05D0...0x05EA).contains($0.value) } && seen.insert(w).inserted
+            w.unicodeScalars.contains { !language.isLetter($0) } && seen.insert(w).inserted
         }
     }
 }

@@ -61,11 +61,14 @@ final class Coach: ObservableObject {
     static let minToTrain = 20
     static let trainEvery = 20
 
+    /// The language this coach's recordings and model are in; each language
+    /// has its own (see Coaches).
+    let language: Language
     let bank: SentenceBank
-    /// Hebrew words and how often each is said (he_words.txt), for free reading.
+    /// Words and how often each is said (he_words.txt, en_words.txt), for free reading.
     private let corpus: [(String, Int)]
-    /// How Hebrew words sound (he_sounds.txt): models learn sounds, not
-    /// letters, when it is there.
+    /// How words sound (he_sounds.txt, en_sounds.txt): models learn sounds,
+    /// not letters, when it is there.
     let pronouncer: Pronouncer?
     /// The dictionary and word model for the current model's letters and
     /// sentences; rebuilt in the background when either changes.
@@ -105,19 +108,22 @@ final class Coach: ObservableObject {
     /// False when iOS would not let the current training go on in the background.
     @Published private(set) var canFinishInBackground = true
 
-    init() {
-        let text = Bundle.main.url(forResource: "he", withExtension: "txt")
-            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-        bank = SentenceBank(text: text)
-        corpus = WordModel.corpus(text: Bundle.main.url(forResource: "he_words", withExtension: "txt")
-            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "")
-        pronouncer = Bundle.main.url(forResource: "he_sounds", withExtension: "txt")
-            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-            .map { Pronouncer(text: $0) }.flatMap { $0.isEmpty ? nil : $0 }
+    init(language: Language = .hebrew) {
+        self.language = language
+        let code = language.rawValue
+        func resource(_ name: String) -> String {
+            Bundle.main.url(forResource: name, withExtension: "txt")
+                .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        }
+        bank = SentenceBank(text: resource(code))
+        corpus = WordModel.corpus(text: resource("\(code)_words"))
+        let sounds = Pronouncer(text: resource("\(code)_sounds"), language: language)
+        pronouncer = sounds.isEmpty ? nil : sounds
         _ = Self.faceCheckSince
         Mouths.clearExports()
         do {
-            vault = try Vault()
+            // Hebrew keeps the folder it had before there was English.
+            vault = try Vault(folder: language == .hebrew ? "vault" : "vault-\(code)")
             load()
             refreshMouths()
             refreshWords()
@@ -186,6 +192,14 @@ final class Coach: ObservableObject {
     /// session keeps the transcriber in memory instead, and the phone cannot
     /// hold both (build 97 was closed by iOS at 3.4 GB). Not while clips are
     /// waiting for it.
+    /// Takes over another coach's encoder (the same model for every
+    /// language), so that a change of language does not load it again.
+    func adoptEncoder(from other: Coach) {
+        guard encoderTask == nil, let task = other.encoderTask else { return }
+        encoderTask = task
+        encoderReady = other.encoderReady
+    }
+
     func unloadEncoder() {
         guard pending == 0, encoderTask != nil else { return }
         encoderTask = nil
@@ -299,16 +313,17 @@ final class Coach: ObservableObject {
         return entry
     }
 
-    /// Why a text cannot be saved as it is: the model learns Hebrew letters
-    /// (numbers written in words). nil when it can.
-    static func textProblem(_ text: String) -> String? {
+    /// Why a text cannot be saved as it is: the model learns the language's
+    /// letters (numbers written in words). nil when it can.
+    static func textProblem(_ text: String, language: Language = .hebrew) -> String? {
         let t = TextNorm.normalize(text)
         if t.isEmpty { return "אין טקסט." }
         if t.unicodeScalars.contains(where: { ("0"..."9").contains($0) }) {
             return "יש מספרים: כתוב אותם במילים, כמו שאמרת אותם."
         }
-        if t.unicodeScalars.contains(where: { $0 != " " && !(0x05D0...0x05EA).contains($0.value) }) {
-            return "יש אותיות שאינן בעברית: כתוב הכל בעברית."
+        if t.unicodeScalars.contains(where: { $0 != " " && !language.isLetter($0) }) {
+            return language == .hebrew ? "יש אותיות שאינן בעברית: כתוב הכל בעברית."
+                : "יש אותיות שאינן באנגלית: כתוב הכל באנגלית."
         }
         return nil
     }
@@ -355,7 +370,7 @@ final class Coach: ObservableObject {
             let right = truth.map { t in closest.first.map { TextNorm.normalize($0.text) == TextNorm.normalize(t) } ?? false }
             let free = words.flatMap { model.freeRead(lp, words: $0).first }
             let seen = model.decode(lp)
-            return Reading(text: model.pronouncer == nil ? seen : Pronouncer.romanized(seen),
+            return Reading(text: model.pronouncer?.shown(seen) ?? seen,
                            sounds: model.pronouncer != nil, free: free, closest: closest, right: right)
         }
     }
@@ -469,7 +484,7 @@ final class Coach: ObservableObject {
         model = nil
         words = nil
         wordsKey = ""
-        vault = try? Vault()
+        vault = try? Vault(folder: language == .hebrew ? "vault" : "vault-\(language.rawValue)")
         storageFailed = vault == nil
         refreshMouths()
     }
@@ -481,8 +496,10 @@ final class Coach: ObservableObject {
     /// Every recording's mouth crops in one zip, to share (see Mouths.export).
     func exportMouths() async throws -> (url: URL, count: Int) {
         guard let vault else { throw Failure.noEncoder }
-        let es = entries
-        return try await Task.detached(priority: .userInitiated) { try Mouths.export(es, from: vault) }.value
+        let es = entries, language = language
+        return try await Task.detached(priority: .userInitiated) {
+            try Mouths.export(es, language: language, from: vault)
+        }.value
     }
 
     /// Deletes the kept mouth crops; the recordings themselves stay.
@@ -530,7 +547,7 @@ final class Coach: ObservableObject {
         let train = trainEntries, test = testEntries
         let devIDs = Set(train.count >= 50 ? train.map(\.id).filter(Split.isDev) : [])
         let pronouncer = pronouncer
-        let vocab = pronouncer == nil ? PersonalModel.buildVocab(bank.all + entries.map(\.text)) : Pronouncer.vocab
+        let vocab = pronouncer?.vocab ?? PersonalModel.buildVocab(bank.all + entries.map(\.text))
         let cands = candidates
         let corpus = corpus, bankTexts = bank.all
         let version = (metrics.last?.version ?? 0) + 1
@@ -795,4 +812,27 @@ final class Flag: @unchecked Sendable {
     private var value = false
     var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
     func set(_ v: Bool) { lock.lock(); value = v; lock.unlock() }
+}
+
+/// The coach of the language in use. A change of language makes a new coach
+/// (its own recordings, sentences, dictionary and model); not while one is
+/// training or has clips waiting.
+@MainActor
+final class Coaches: ObservableObject {
+    @Published private(set) var current: Coach
+
+    init() {
+        let saved = UserDefaults.standard.string(forKey: "language").flatMap(Language.init(rawValue:))
+        current = Coach(language: saved ?? .hebrew)
+    }
+
+    var canSwitch: Bool { !current.training && current.pending == 0 }
+
+    func use(_ language: Language) {
+        guard language != current.language, canSwitch else { return }
+        UserDefaults.standard.set(language.rawValue, forKey: "language")
+        let next = Coach(language: language)
+        next.adoptEncoder(from: current)
+        current = next
+    }
 }
