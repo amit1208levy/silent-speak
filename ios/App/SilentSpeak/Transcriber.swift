@@ -18,22 +18,40 @@ final class Transcriber: ObservableObject {
 
     enum Failure: Error { case missing }
 
-    /// Runs on the GPU. Not the Neural Engine (WhisperKit's default): before
-    /// its first use after each install, iOS prepares a model for the Neural
-    /// Engine, and for this large model that took many minutes. Not the CPU:
-    /// there Core ML unpacks the 8-bit weights, and the app reached 3.3 GB
-    /// and was closed by iOS (build 91). On the GPU it takes about 1 GB. A
-    /// transcription on the GPU once ended the app inside Metal's graph
-    /// framework (build 86); since then Core ML models run one at a time
-    /// (ModelGate).
+    /// Runs on the Neural Engine (WhisperKit's default). Not the CPU: there
+    /// Core ML unpacks the 8-bit weights, and the app reached 3.3 GB and was
+    /// closed by iOS (build 91). Not the GPU: transcriptions there ended the
+    /// app inside Metal's graph framework (builds 86, 97 and 99), the last
+    /// time with only 0.5 GB in use. Before its first use after each install,
+    /// iOS prepares the model for the Neural Engine, which can take minutes:
+    /// prepareOnce() does it at launch, in the background.
     static let compute = ModelComputeOptions(melCompute: .cpuOnly,
-                                             audioEncoderCompute: .cpuAndGPU,
-                                             textDecoderCompute: .cpuAndGPU)
+                                             audioEncoderCompute: .cpuAndNeuralEngine,
+                                             textDecoderCompute: .cpuAndNeuralEngine)
+
+    /// Set when someone other than prepareOnce() asked for the model: it is
+    /// then kept after preparing.
+    private var wanted = false
+
+    /// Once per build, at launch: loads the model, which makes iOS prepare it
+    /// for the Neural Engine (kept by iOS until the app is updated), then lets
+    /// go of it again unless it is wanted meanwhile.
+    func prepareOnce() async {
+        guard Self.isBundled else { return }
+        let key = "whisper.preparedBuild"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        guard UserDefaults.standard.string(forKey: key) != build else { return }
+        let before = task != nil
+        guard (try? await load(keep: false)) != nil else { return }
+        UserDefaults.standard.set(build, forKey: key)
+        if !before, !wanted { unload() }
+    }
 
     /// Loads the model (once).
     @discardableResult
-    func load() async throws -> WhisperKit {
+    func load(keep: Bool = true) async throws -> WhisperKit {
         guard let folder = Self.folder else { throw Failure.missing }
+        if keep { wanted = true }
         if task == nil {
             state = .loading
             CrashWatch.shared.doing("טוען את מודל התמלול")
@@ -41,7 +59,7 @@ final class Transcriber: ObservableObject {
                 let config = WhisperKitConfig(modelFolder: folder.path, tokenizerFolder: folder,
                                               computeOptions: Transcriber.compute,
                                               verbose: false, logLevel: .error,
-                                              prewarm: false, load: true, download: false)
+                                              prewarm: true, load: true, download: false)
                 return try await WhisperKit(config)
             }
         }
@@ -71,6 +89,7 @@ final class Transcriber: ObservableObject {
         guard pending == 0, state != .loading, task != nil else { return }
         task = nil
         state = .idle
+        wanted = false
         CrashWatch.shared.doing("מודל התמלול שוחרר")
     }
 
@@ -94,6 +113,7 @@ final class Transcriber: ObservableObject {
             let results = try await ModelGate.shared.run {
                 try await kit.transcribe(audioArray: samples, decodeOptions: options)
             }
+            CrashWatch.shared.doing("התמלול הסתיים")
             return results.map(\.text).joined(separator: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
