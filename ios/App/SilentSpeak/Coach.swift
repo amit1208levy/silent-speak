@@ -50,6 +50,10 @@ final class Coach: ObservableObject {
         let closest: [Ranked]
         /// For test recordings: whether the closest sentence was the right one.
         let right: Bool?
+        /// English: what the ready reader (StockModel) read, with no training.
+        var stock: String? = nil
+        /// False when there is no personal model yet: only the ready reader read.
+        var personal = true
     }
 
     enum Failure: Error { case noFace, leftOut, tooShort, noEncoder }
@@ -93,6 +97,10 @@ final class Coach: ObservableObject {
 
     private var vault: Vault?
     private var encoderTask: Task<Encoder, Error>?
+    /// English's ready reader, loaded on first use.
+    private var stockTask: Task<StockModel, Error>?
+    /// Whether this language reads with no personal model (English only).
+    var hasStock: Bool { language == .english && StockModel.isBundled }
     /// The reading model loads once per launch; the first launch after an
     /// install also prepares it for this phone's chip, which can take a minute.
     @Published private(set) var encoderReady = false
@@ -260,7 +268,12 @@ final class Coach: ObservableObject {
                     guard let entry = self.entries.last else { throw Failure.noEncoder }
                     done(.saved(entry, reading))
                 } else {
-                    done(.read(self.read(f)))
+                    var r = self.read(f)
+                    if let s = await self.stockRead(f) {
+                        if r == nil { r = Reading(text: "", closest: [], right: nil, personal: false) }
+                        r?.stock = s
+                    }
+                    done(.read(r))
                 }
             } catch {
                 done(.failed(text, error))
@@ -373,6 +386,26 @@ final class Coach: ObservableObject {
             return Reading(text: model.pronouncer?.shown(seen) ?? seen,
                            sounds: model.pronouncer != nil, free: free, closest: closest, right: right)
         }
+    }
+
+    /// English: what the ready reader reads in a clip (nil in Hebrew, or if
+    /// it cannot run). One Core ML model at a time (ModelGate).
+    func stockRead(_ f: Features) async -> String? {
+        guard hasStock else { return nil }
+        if stockTask == nil {
+            CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית")
+            stockTask = Task.detached(priority: .userInitiated) { try StockModel() }
+        }
+        guard let stock = try? await stockTask!.value else {
+            stockTask = nil
+            return nil
+        }
+        CrashWatch.shared.doing("הקורא המוכן קורא (\(f.frames) פריימים)")
+        let text = try? await ModelGate.shared.run {
+            try await Task.detached(priority: .userInitiated) { try stock.read(f) }.value
+        }
+        CrashWatch.shared.doing("הקורא המוכן סיים")
+        return text
     }
 
     /// Runs MLX work on the CPU while the app is not in front, else on the GPU.

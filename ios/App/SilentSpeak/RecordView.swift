@@ -313,7 +313,9 @@ struct RecordView: View {
             transcriberStatus
             deleteLast
         case .test:
-            Text("תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, במילים מהמילון העברי, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
+            Text(coach.language == .english
+                 ? "תגיד בלי קול מה שאתה רוצה באנגלית. הקורא המוכן, וגם המודל שלך כשיש, יכתבו מה הם חושבים שאמרת, ואתה תסמן אם צדק או טעה. ההקלטה עצמה לא נשמרת."
+                 : "תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, במילים מהמילון העברי, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 70)
@@ -406,6 +408,11 @@ struct RecordView: View {
                 Text("מודל גרסה \(m.version), אומן על \(m.trainCount) הקלטות"
                      + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : ""))
                     .font(.footnote).foregroundStyle(.secondary)
+            } else if coach.hasStock {
+                Text("עוד אין מודל אישי לאנגלית: בינתיים קורא מוכן, שלא אומן עליך, קורא מה שאתה אומר. "
+                     + "כדי שיהיה גם מודל אישי, הקלט לפחות \(Coach.minToTrain) משפטים ואמן. יש כרגע \(coach.trainEntries.count).")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             } else {
                 Text("עוד אין מודל. הקלט לפחות \(Coach.minToTrain) משפטים במצב הקלטה, ואז אמן בלשונית אימון. "
                      + "יש כרגע \(coach.trainEntries.count).")
@@ -431,7 +438,7 @@ struct RecordView: View {
     }
 
     private var canRecord: Bool {
-        coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil)
+        coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil && !coach.hasStock)
             && !(mode.aloud && camera.mic != .on) && !reviewing && camera.faceOK
             && !(mode == .script && script.words.isEmpty)
     }
@@ -957,6 +964,13 @@ struct ReadingView: View {
                 Label(right ? "המודל זיהה נכון" : "המודל טעה", systemImage: right ? "checkmark.seal.fill" : "xmark.seal.fill")
                     .foregroundStyle(right ? .green : .red).font(.headline)
             }
+            // English: the ready reader, trained on English talks, not on this person.
+            if let stock = reading.stock {
+                Text(reading.personal ? "הקורא המוכן (בלי אימון) כתב:" : "הקורא המוכן כתב (עוד אין מודל אישי):")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text(stock.isEmpty ? "—" : stock)
+                    .font(reading.personal ? .headline : (big ? .title.bold() : .title3.bold()))
+            }
             // Free reading: any sentence of real Hebrew words.
             if let free = reading.free, !free.isEmpty {
                 Text("המודל כתב:").font(.footnote).foregroundStyle(.secondary)
@@ -972,7 +986,9 @@ struct ReadingView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Text(top.text).font(reading.free == nil ? (big ? .title.bold() : .title3.bold()) : .headline)
             }
-            if reading.sounds {
+            if !reading.personal {
+                EmptyView()
+            } else if reading.sounds {
                 // Sounds, in Latin letters: left to right.
                 HStack(spacing: 4) {
                     Text("הצלילים שהמודל ראה:")
