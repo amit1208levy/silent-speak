@@ -2,7 +2,7 @@
 
 personal.py leaves the big encoder as it is and trains a small network on top
 of it: a minute on a laptop. This goes as far as one person's recordings allow,
-and takes a computer an hour or two:
+and takes a computer a few hours the first time and half an hour after that:
 
 1. prepare  The encoder learned to read English words. It first learns to write
             down sounds instead, from a few hours of many people talking
@@ -18,7 +18,7 @@ and takes a computer an hour or two:
     python -m silentspeak.deep prepare                 once, for every person
     python -m silentspeak.deep train EXPORT.zip        the app's "export to a computer"
     python -m silentspeak.deep test EXPORT.zip         on the sentences kept for testing
-    python -m silentspeak.deep install MODEL.pt        a model trained elsewhere
+    python -m silentspeak.deep install MODEL.pt        a model trained elsewhere (train --to MODEL.pt)
     python -m silentspeak.deep read VIDEO [VIDEO ...]
 
 The encoders' weights are the authors' (Auto-AVSR) and for non-commercial use
@@ -445,17 +445,22 @@ def grown(saved: dict, encoder: nn.Module) -> SoundNet:
 class Judge:
     """A Hebrew language model (DictaLM 3.0, 1.7B, Apache 2.0) that tells how
     natural a sentence is, or the beginning of one: it steers the search
-    (wordbeam.read). About 3.5 GB to download and to keep in memory."""
+    (wordbeam.read). It reads some of the person's own sentences first, and so
+    expects more like them. About 3.5 GB to download and to keep in memory."""
 
     REPO, REVISION = "dicta-il/DictaLM-3.0-1.7B-Base", "b0bdc0d1b236f60ea99a2b844745d2b3d199ad66"
 
-    def __init__(self, device: str = "cpu"):
+    def __init__(self, sentences: list[str] = (), device: str = "cpu"):
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self.tokens = AutoTokenizer.from_pretrained(self.REPO, revision=self.REVISION)
         self.model = AutoModelForCausalLM.from_pretrained(
             self.REPO, revision=self.REVISION, dtype=torch.bfloat16, use_safetensors=True).to(device).eval()
-        self.before, self.after = self._split("\n"), self._split(".\n")[:1]      # a line of its own
+        self.after = self._split(".\n")[:1]                    # each sentence is a line of its own
+        self.after_these(sentences)
+
+    def after_these(self, sentences: list[str]):
+        self.before = self._split("\n" + "".join(t + ".\n" for t in sentences))
         self.known: dict[tuple[str, bool], float] = {}
         self._forget()
 
@@ -693,22 +698,28 @@ def check(person: dict) -> dict:
     return person
 
 
-def save(person: dict, vault: Vault, path: Path = MODEL):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _owner_only(path.parent, 0o700)
+def pack(person: dict) -> bytes:
     data = io.BytesIO()
     torch.save(check(person), data)
-    _write_atomic(path, vault.seal(data.getvalue(), LABEL))
+    return data.getvalue()
 
 
-def load(vault: Vault, path: Path = MODEL) -> dict:
-    return check(torch.load(io.BytesIO(vault.open(path.read_bytes(), LABEL)), map_location="cpu", weights_only=True))
+def save(person: dict, vault: Vault, path: Path | None = None):
+    data, path = pack(person), path or MODEL
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _owner_only(path.parent, 0o700)
+    _write_atomic(path, vault.seal(data, LABEL))
+
+
+def load(vault: Vault, path: Path | None = None) -> dict:
+    return check(torch.load(io.BytesIO(vault.open((path or MODEL).read_bytes(), LABEL)), map_location="cpu", weights_only=True))
 
 
 def open_reader(vault: Vault, device: str = "cpu", judge: bool = False) -> DeepReader:
     person = load(vault)
     encoders = {name: authors_encoder(name) for name in {m["base"] for m in person["members"]}}
-    return DeepReader(person, WordModel.load(WORD_MODEL), encoders, device, Judge(device) if judge else None)
+    return DeepReader(person, WordModel.load(WORD_MODEL), encoders, device,
+                      Judge(person["sentences"][-30:], device) if judge else None)
 
 
 def test(reader: DeepReader, clips: list[Clip]) -> dict:
@@ -750,6 +761,8 @@ def main(argv: list[str] | None = None):
     p = sub.add_parser("train", help="a model from an export of the app")
     p.add_argument("export", type=Path)
     p.add_argument("--seeds", type=int, default=1, help="networks per encoder: more read a little better, and slower")
+    p.add_argument("--to", type=Path, metavar="MODEL.pt",
+                   help="write the model to this file, not encrypted, for `install` on another computer; do not keep it here")
     p = sub.add_parser("test", help="how well the model reads the test sentences of an export")
     p.add_argument("export", type=Path)
     p.add_argument("--judge", action="store_true", help="let the Hebrew language model choose (3.5 GB more)")
@@ -770,11 +783,10 @@ def main(argv: list[str] | None = None):
             say(f"{name} encoder: learning sounds from many people …")
             prepare(name, device=args.device, progress=say)
         return
-    vault = Vault(load_key())
     if args.do == "install":
         person = check(torch.load(args.model, map_location="cpu", weights_only=True))
         ready(say)
-        save(person, vault)
+        save(person, Vault(load_key()))
         say(f"kept, encrypted, in {MODEL}: the file itself is no longer needed")
     elif args.do == "train":
         from .prepare import prepare
@@ -785,19 +797,22 @@ def main(argv: list[str] | None = None):
         ready(say)
         person = train(clips, {name: prepare(name, device=args.device, progress=say) for name in BASES},
                        seeds=args.seeds, device=args.device, progress=say)
-        save(person, vault)
-        say(f"trained on {person['about']['clips']} recordings ({person['about']['minutes']} minutes) -> {MODEL}")
+        if args.to:
+            _write_atomic(args.to, pack(person))
+        else:
+            save(person, Vault(load_key()))
+        say(f"trained on {person['about']['clips']} recordings ({person['about']['minutes']} minutes) -> {args.to or MODEL}")
     elif args.do == "test":
         clips = [c for c in read_export(args.export) if c.test]
         if not clips:
             sys.exit("this export has no test sentences")
-        r = test(open_reader(vault, args.device, args.judge), clips)
+        r = test(open_reader(Vault(load_key()), args.device, args.judge), clips)
         say(f"{r['clips']} test sentences, read freely: {r['words']:.0%} of the words wrong, {r['letters']:.0%} of the letters")
         say(f"picked from {r['known']} known sentences: {r['picked']} of {r['clips']} right")
     elif args.do == "read":
         from .landmarks import FacePoints, read_video
 
-        reader, faces = open_reader(vault, args.device, args.judge), FacePoints()
+        reader, faces = open_reader(Vault(load_key()), args.device, args.judge), FacePoints()
         for v in args.videos:
             frames = read_video(str(v))
             found = reader.read(mouth_crops(frames, faces(frames)))

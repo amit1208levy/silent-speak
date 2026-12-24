@@ -7,8 +7,8 @@ learns that here first, from a few hours of about ninety people: VoxCeleb2
 collection on Hugging Face. English sounds go under the names Hebrew gives
 them; the few sounds Hebrew does not have get outputs of their own, dropped at
 the end. The result holds nothing of the person: run once, for everyone
-(`python -m silentspeak.deep prepare`; about 1.2 GB to download, and half an
-hour for each of the two encoders on four cores).
+(`python -m silentspeak.deep prepare`; about 1.2 GB to download, and a bit over
+an hour for each of the two encoders on four cores).
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
-from torch import nn
 
 from . import sounds
 from .deep import HOME, STEPS, Sample, SoundNet, authors_encoder, fetch, fit, vary

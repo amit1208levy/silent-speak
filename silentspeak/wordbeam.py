@@ -81,6 +81,7 @@ class Weights:
     language: float = 0.6       # multiplies log p(word)
     word: float = 1.0           # added per word: without it fewer, longer words always win
     own: float = 0.0            # share of the person's own sentences in p(word | the word before)
+    blank: float = 0.0          # taken off the blank's log-probability: the network writes too few sounds
     judge: float = 0.4          # with a judge: multiplies its log p(sentence)
     less: float = 0.6           # and this share of the word model's part is taken away
     every: int = 25             # model outputs between two questions to it
@@ -323,6 +324,7 @@ def read(logprobs: np.ndarray, lexicon: Lexicon, words: WordModel, weights: Weig
     if logprobs.ndim != 2 or not len(logprobs) or not np.isfinite(logprobs).all():
         return []
     lp, w = logprobs.astype(np.float64), weights
+    lp[:, 0] -= w.blank
     mine, share = (own.tables, w.own) if own else (NO_OWN, 0.0)
     beam, told = _begin(width, words.start)
     n, n_told, asked = 1, 0, 0

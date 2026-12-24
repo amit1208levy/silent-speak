@@ -146,6 +146,27 @@ def test_the_file_is_encrypted_and_checked(taught, tmp_path):
             deep.save(bad, vault, path)
 
 
+def test_a_model_moves_to_another_computer(taught, tmp_path, monkeypatch):
+    """train --to there, install here."""
+    monkeypatch.setenv("SILENTSPEAK_KEY_FILE", str(tmp_path / "key"))
+    monkeypatch.setattr(deep, "MODEL", tmp_path / "deep" / "he.bin")
+    asked = []
+    monkeypatch.setattr(deep, "ready", asked.append)
+    monkeypatch.setattr(deep, "read_export", lambda path, vowels: [Clip(np.zeros((9, 96, 96), np.uint8), "מים", ["majim"], k > 24) for k in range(30)])
+    monkeypatch.setattr(sounds, "vowelizer", lambda: None)
+    monkeypatch.setattr("silentspeak.prepare.prepare", lambda name, **_: name)
+    monkeypatch.setattr(deep, "train", lambda clips, start, **_: {**person(taught[0]), "about": {"clips": len(clips), "minutes": 1.0}})
+    deep.main(["train", "export.zip", "--to", str(tmp_path / "model.pt")])
+    assert stat.S_IMODE((tmp_path / "model.pt").stat().st_mode) == 0o600 and not (tmp_path / "deep").exists()
+    deep.main(["install", str(tmp_path / "model.pt")])
+    assert deep.load(Vault((tmp_path / "key").read_bytes()))["about"]["clips"] == 25          # the five test clips were left out
+    asked.clear()
+    torch.save({"kind": "other"}, tmp_path / "bad.pt")
+    with pytest.raises(ValueError):
+        deep.main(["install", str(tmp_path / "bad.pt")])
+    assert not asked                                           # refused before anything is downloaded
+
+
 # ---------------------------------------------------------------- reading
 
 @pytest.fixture(scope="module")
