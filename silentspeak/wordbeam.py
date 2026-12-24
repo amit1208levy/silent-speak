@@ -78,12 +78,12 @@ class Lexicon:
 @dataclass(frozen=True)
 class Weights:
     """How much words count against sounds (chosen on held-out recordings)."""
-    language: float = 0.6       # multiplies log p(word)
+    language: float = 1.3       # multiplies log p(word)
     word: float = 1.0           # added per word: without it fewer, longer words always win
-    own: float = 0.0            # share of the person's own sentences in p(word | the word before)
-    blank: float = 0.0          # taken off the blank's log-probability: the network writes too few sounds
-    judge: float = 0.4          # with a judge: multiplies its log p(sentence)
-    less: float = 0.6           # and this share of the word model's part is taken away
+    own: float = 0.2            # share of the person's own sentences in p(word | the word before)
+    blank: float = 1.5          # taken off the blank's log-probability: the network writes too few sounds
+    judge: float = 0.5          # with a judge: multiplies its log p(sentence)
+    less: float = 0.4           # and this share of the word model's part is taken away
     every: int = 25             # model outputs between two questions to it
     ask: int = 120              # hypotheses it is asked about
 

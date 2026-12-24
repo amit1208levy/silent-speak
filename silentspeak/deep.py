@@ -1,34 +1,31 @@
-"""The deep reader: the whole visual encoder tuned to one person's lips.
+"""The deep reader: a whole visual encoder tuned to one person's lips.
 
 personal.py leaves the big encoder as it is and trains a small network on top
 of it: a minute on a laptop. This goes as far as one person's recordings allow,
-and takes a computer a few hours the first time and half an hour after that:
+and takes a computer about an hour:
 
-1. prepare  The encoder learned to read English words. It first learns to write
-            down sounds instead, from a few hours of many people talking
-            (VoxCeleb2), under the names Hebrew gives the sounds.
-2. train    All twelve of its layers above the image layers are then tuned on
-            the person's own recordings: each shown in many variations, and
-            cut and joined into sentences nobody said. Two encoders that were
-            trained apart learn it, and read together.
-3. read     A beam search (wordbeam.py) finds the sentences of real words that
-            fit the sounds best; with --judge a large Hebrew language model
-            steers it.
+train  The encoder is ViSpeR's, which learned to read lips from 5,500 hours of
+       people talking Arabic, Spanish, French, Chinese and English. All twelve
+       of its layers above the image layers are tuned to write down the sounds
+       of Hebrew, on the person's own recordings: each shown in many
+       variations, and cut and joined into sentences nobody said.
+read   A beam search (wordbeam.py) finds the sentences of real words that fit
+       the sounds best; with --judge a large Hebrew language model steers it.
+       The sentences the reader knows are also compared whole, which is far
+       surer.
 
-    python -m silentspeak.deep prepare                 once, for every person
     python -m silentspeak.deep train EXPORT.zip        the app's "export to a computer"
     python -m silentspeak.deep test EXPORT.zip         on the sentences kept for testing
     python -m silentspeak.deep install MODEL.pt        a model trained elsewhere (train --to MODEL.pt)
     python -m silentspeak.deep read VIDEO [VIDEO ...]
 
-The encoders' weights are the authors' (Auto-AVSR) and for non-commercial use
-only. A person's model is kept encrypted, like their recordings (store.py).
+The encoder's weights are for non-commercial use only. A person's model is
+kept encrypted, like their recordings (store.py).
 """
 
 from __future__ import annotations
 
 import argparse
-import copy
 import inspect
 import io
 import logging
@@ -48,7 +45,7 @@ from torch import nn
 
 from . import sounds
 from .coach import load_bank
-from .engine import ROOT, LipReader, mouth_crops, to_tensor
+from .engine import ROOT, mouth_crops, network, to_tensor
 from .store import Vault, _owner_only, _write_atomic, load_key
 from .textnorm import errors, normalize
 from .wordbeam import Lexicon, OwnWords, Weights, WordModel, pronunciations, read
@@ -60,10 +57,9 @@ WORD_MODEL = HOME / "he_words.npz"
 MODEL = HOME / "he.bin"                # the person's model, encrypted
 
 SEEN = 512                             # numbers per frame out of the encoder's image layers
-WIDTH = 768                            # and out of the encoder
 STEPS = 2                              # outputs per video frame: fast speech has more than one sound in 1/25 s
-BATCH = 1100                           # frames in a training step
-SURE = -1.3                            # a known sentence was said: log P per sound, against the network's own guess
+BATCH = 430                            # frames in a training step
+SURE = -0.75                           # how well a known sentence must fit to be surely the one said (closest())
 
 
 # ------------------------------------------------------------------ recordings
@@ -128,22 +124,22 @@ def vary(crops: np.ndarray, rng: random.Random) -> np.ndarray:
 class SoundNet(nn.Module):
     """The visual encoder, writing sounds: mouth frames -> STEPS log-probabilities per frame."""
 
-    def __init__(self, encoder: nn.Module, outputs: int = len(sounds.OUTPUTS) + 1, width: int = WIDTH):
+    def __init__(self, encoder: nn.Module):
         super().__init__()
         self.encoder = encoder
-        self.outputs = outputs
+        width = encoder.after_norm.weight.shape[0]
         self.norm = nn.LayerNorm(width)
         self.drop = nn.Dropout(0.2)
-        self.out = nn.Linear(width, outputs * STEPS)
+        self.out = nn.Linear(width, (len(sounds.OUTPUTS) + 1) * STEPS)
 
     def look(self, crops: np.ndarray) -> torch.Tensor:
-        """The encoder's image layers, which stay as the authors trained them: (T, 96, 96) -> (T, SEEN)."""
+        """The encoder's image layers, which stay as published: (T, 96, 96) -> (T, SEEN)."""
         x = to_tensor(np.ascontiguousarray(crops))[None].to(self.out.weight.device)
         with torch.no_grad(), half(x.device):
             return self.encoder.frontend(x)[0].float()
 
     def forward(self, seen: torch.Tensor, frames: torch.Tensor, still: bool = False) -> torch.Tensor:
-        """seen: (B, T, SEEN), frames: the length of each -> (B, T * STEPS, outputs).
+        """seen: (B, T, SEEN), frames: the length of each -> (B, T * STEPS, sounds).
 
         still: the encoder is not trained in this step (no gradients through it)."""
         mask = None
@@ -154,7 +150,7 @@ class SoundNet(nn.Module):
             x, _ = self.encoder.encoders(x, mask)
             x = self.encoder.after_norm(x[0] if isinstance(x, tuple) else x)
         y = self.out(self.drop(self.norm(x)).float())
-        return y.view(y.shape[0], -1, self.outputs).float().log_softmax(-1)
+        return y.view(y.shape[0], -1, len(sounds.OUTPUTS) + 1).float().log_softmax(-1)
 
 
 def half(device: torch.device | str):
@@ -240,7 +236,7 @@ def said_at(logprobs: np.ndarray, target: list[int]) -> list[float] | None:
         if s % 2:
             first[s // 2] = t
             last[s // 2] = max(last[s // 2], t)
-        s -= back[t][s]
+        s -= int(back[t][s])
     return [(a + b + 1) / 2 / T for a, b in zip(first, last)]
 
 
@@ -310,13 +306,12 @@ def _hide(x: torch.Tensor, rng: random.Random, times: int = 2, longest: int = 12
 
 
 @torch.no_grad()
-def logprobs(net: SoundNet, seen: list[torch.Tensor]) -> np.ndarray:
-    """What the network reads in a clip, averaged over views of it of the same length."""
+def logprobs(net: SoundNet, seen: torch.Tensor) -> np.ndarray:
+    """What the network reads in a clip: frames * STEPS x outputs."""
     net.eval()
     dev = net.out.weight.device
     with half(dev):
-        ps = [net(x[None].float().to(dev), torch.tensor([len(x)]))[0].float().cpu() for x in seen]
-    return (torch.logsumexp(torch.stack(ps), 0) - math.log(len(ps))).numpy()
+        return net(seen[None].float().to(dev), torch.tensor([len(seen)]))[0].float().cpu().numpy()
 
 
 def _groups(net: SoundNet, rate: float, head_rate: float, decay: float) -> list[dict]:
@@ -372,7 +367,7 @@ def fit(net: SoundNet, samples: list[Sample], epochs: int, rate: float, head_rat
     torch.set_flush_denormal(True)                             # tiny numbers slow a CPU down many times
     for epoch in range(epochs):
         if joined and epoch >= join_from and (epoch - join_from) % 6 == 0:
-            joins = Joins(samples, [said_at(logprobs(net, s.views[:1]), s.target) for s in samples])
+            joins = Joins(samples, [said_at(logprobs(net, s.views[0]), s.target) for s in samples])
         net.train()
         for m in net.modules():
             if isinstance(m, nn.modules.batchnorm._BatchNorm):
@@ -416,7 +411,7 @@ def small(net: SoundNet, base: dict[str, torch.Tensor], rank: int = 64) -> dict:
     changed = {}
     for k, v in net.encoder.state_dict().items():
         if k.startswith("frontend.") or not v.is_floating_point():
-            continue                                           # these stay as the authors made them
+            continue                                           # these stay as published
         d = v.float().cpu() - base[k].float()
         flat = d.flatten(1) if d.ndim > 1 else d[None]
         if min(flat.shape) > 2 * rank:
@@ -429,13 +424,13 @@ def small(net: SoundNet, base: dict[str, torch.Tensor], rank: int = 64) -> dict:
 
 
 def grown(saved: dict, encoder: nn.Module) -> SoundNet:
-    """The network again, from its small form and the authors' encoder (which it changes)."""
+    """The network again, from its small form and the published encoder (which it changes)."""
     state = encoder.state_dict()
     for k, parts in saved["encoder"].items():
         d = parts[0].float() if len(parts) == 1 else parts[0].float() @ parts[1].float()
         state[k] = state[k].float() + d.view(state[k].shape)
     encoder.load_state_dict(state)
-    net = SoundNet(encoder, width=saved["head"]["norm.weight"].shape[0])
+    net = SoundNet(encoder)
     net.load_state_dict({**{"encoder." + k: v for k, v in state.items()}, **{k: v.float() for k, v in saved["head"].items()}})
     return net.eval()
 
@@ -547,15 +542,11 @@ class Judge:
 
 
 class DeepReader:
-    """One person's deep model, ready to read. It takes over the encoders it is given."""
+    """One person's deep model, ready to read. It takes over the encoder it is given."""
 
-    def __init__(self, person: dict, words: WordModel, encoders: dict[str, nn.Module], device: str = "cpu",
+    def __init__(self, person: dict, words: WordModel, encoder: nn.Module, device: str = "cpu",
                  judge: Judge | None = None, weights: Weights = Weights()):
-        self.nets, left = [], Counter(m["base"] for m in person["members"])
-        for m in person["members"]:
-            left[m["base"]] -= 1                               # the last one of a kind may take the encoder itself
-            encoder = copy.deepcopy(encoders[m["base"]]) if left[m["base"]] else encoders[m["base"]]
-            self.nets.append(grown(m, encoder).to(device))
+        self.net = grown(person["network"], encoder).to(device)
         self.words, self.judge, self.weights = words, judge, weights
         self.own = OwnWords(person["sentences"], words)
         self.known = list(dict.fromkeys([*load_bank("he"), *person["sentences"]]))
@@ -563,9 +554,8 @@ class DeepReader:
                                len(sounds.OUTPUTS) + 1, words.unigram)
 
     def logprobs(self, crops: np.ndarray) -> np.ndarray:
-        """The sounds, averaged over the networks and over the clip and its mirror image."""
-        ps = [logprobs(net, [net.look(crops), net.look(crops[:, :, ::-1])]) for net in self.nets]
-        return np.logaddexp.reduce(ps, axis=0) - math.log(len(ps))
+        """The log-probability of every sound at every step: frames * STEPS x outputs."""
+        return logprobs(self.net, self.net.look(crops))
 
     def read(self, crops: np.ndarray, top: int = 3) -> dict:
         """text: the most likely sentences of any words, best first; known: the
@@ -579,29 +569,37 @@ class DeepReader:
 
     def closest(self, lp: np.ndarray, texts: list[str], top: int = 3) -> list[dict]:
         """Of these sentences, the ones the lips fit best: far surer than free
-        reading when it is one of them. Whether it is shows in how much less
-        likely its sounds are than the ones the network writes by itself."""
-        by_itself = [k for k, before in zip(lp.argmax(1), np.r_[0, lp.argmax(1)[:-1]]) if k and k != before]
-        said, x = [], torch.from_numpy(lp).float()[:, None]
-        for t in dict.fromkeys(texts):
-            y = sounds.encode([self._say(w) for w in normalize(t).split()])
+        reading when it is one of them. Whether it is shows in log P of its
+        sounds, a sound: how far it is below the ones the network writes by
+        itself, and how far above the second best sentence."""
+        said = []
+        for words, t in {normalize(t): t for t in reversed(texts)}.items():      # one of each, whatever its commas
+            y = sounds.encode([sounds.word(w) for w in words.split()])
             if 0 < len(y) < len(lp):
                 said.append((t, y))
+        best = lp.argmax(1)
+        by_itself = best[(best > 0) & (best != np.r_[0, best[:-1]])].tolist()
         if not said or not by_itself:
             return []
-        fits = []
-        for k in range(0, len(said), 128):
-            ys = [y for _, y in said[k:k + 128]] + [by_itself]
-            fits += nn.functional.ctc_loss(x.expand(-1, len(ys), -1), torch.tensor([c for y in ys for c in y]),
-                                           torch.full((len(ys),), len(lp)), torch.tensor([len(y) for y in ys]),
-                                           reduction="none").tolist()
-            free = fits.pop()
-        best = sorted(range(len(said)), key=lambda i: fits[i])[:top]
-        return [{"text": said[i][0], "sure": (free - fits[i]) / len(said[i][1]) > SURE} for i in best if math.isfinite(fits[i])]
+        *fits, free = _unlikely(lp, [*(y for _, y in said), by_itself])
+        order = [int(i) for i in np.argsort(fits)[:max(2, top)] if math.isfinite(fits[i])]
+        if not order:
+            return []
+        first, size = order[0], len(said[order[0]][1])
+        ahead = (fits[order[1]] - fits[first]) / size if len(order) > 1 else 0.0
+        sure = (free - fits[first]) / size + 1.5 * min(1.0, ahead) > SURE
+        return [{"text": said[i][0], "sure": sure and i == first} for i in order[:top]]
 
-    @staticmethod
-    def _say(word: str) -> str:
-        return sounds.word(word)
+
+def _unlikely(lp: np.ndarray, lines: list[list[int]]) -> list[float]:
+    """-log P of each of these lines of sounds."""
+    x, out = torch.from_numpy(lp).float()[:, None], []
+    for k in range(0, len(lines), 128):
+        ys = lines[k:k + 128]
+        out += nn.functional.ctc_loss(x.expand(-1, len(ys), -1), torch.tensor([c for y in ys for c in y]),
+                                      torch.full((len(ys),), len(lp)), torch.tensor([len(y) for y in ys]),
+                                      reduction="none").tolist()
+    return out
 
 
 def ways_to_say(words: WordModel, said: dict[str, dict[str, float]]) -> dict[str, dict[str, float]]:
@@ -615,13 +613,12 @@ def ways_to_say(words: WordModel, said: dict[str, dict[str, float]]) -> dict[str
     return out
 
 
-# ---------------------------------------------------------- the authors' encoders
+# ------------------------------------------------------- the published encoder
 
-SECOND = {                                                     # "vsr_trlrs2lrs3vox2avsp_base", from the authors' model zoo
-    "url": "https://drive.usercontent.google.com/download?id=1r1kx7l9sWnDOCnaFHIGvOtzuhFyFA88_&export=download&confirm=t",
-    "sha256": "fbf7cd70ff1c0e694b3030fb779dbb4570f04e4b841d62f9296c229e94878ddb",
+ENCODER = {                                                    # ViSpeR's reader of lips alone (CC BY-NC 2.0)
+    "url": "https://huggingface.co/tiiuae/visper/resolve/1a7d37da9d67980951b9ab181e05ca62c40766d1/visper_vsr_base.pth",
+    "sha256": "d6b45e0a9988ae3e747496dd0f24c7b3f5e019358e743df8e66579a38e755608",
 }
-BASES = ("first", "second")            # trained apart, by the same authors: they err in different places
 
 
 def fetch(url: str, sha256: str, to: Path) -> Path:
@@ -643,17 +640,15 @@ def fetch(url: str, sha256: str, to: Path) -> Path:
     return to
 
 
-def authors_encoder(name: str) -> nn.Module:
-    """One of the two encoders as published: about 1 GB to download the first time."""
-    model = LipReader(beam_size=1).model
-    if name == "second":
-        state = torch.load(fetch(SECOND["url"], SECOND["sha256"], HOME / "second_encoder.pth"), map_location="cpu", weights_only=True)
-        places = {"frontend.": "encoder.frontend.", "proj_encoder.": "encoder.embed.0."}
-        model.load_state_dict({next((new + k[len(old):] for old, new in places.items() if k.startswith(old)), k): v
-                               for k, v in state.items()})
-    elif name != "first":
-        raise ValueError("unknown encoder")
-    return model.encoder.float().eval()
+def published_encoder() -> nn.Module:
+    """The encoder as published: built like the English one, and trained on
+    5,500 hours of Arabic, Spanish, French, Chinese and English. 1.2 GB to
+    download the first time."""
+    state = torch.load(fetch(ENCODER["url"], ENCODER["sha256"], HOME / "visper_encoder.pth"),
+                       map_location="cpu", weights_only=True, mmap=True)
+    encoder = network(outputs=2).encoder
+    encoder.load_state_dict({k[len("encoder."):]: v for k, v in state.items() if k.startswith("encoder.")})
+    return encoder.float().eval()
 
 
 # ------------------------------------------------------------- a person's model
@@ -662,28 +657,22 @@ KIND = "silent speak deep reader"
 LABEL = "deep/he"                      # what the encrypted file is bound to
 
 
-def train(clips: list[Clip], start: dict[str, nn.Module], *, seeds: int = 1, epochs: int = 24, count: int = 14,
-          device: str = "cpu", progress=print) -> dict:
-    """The person's model, from their recordings: one network of each encoder and seed.
-
-    start: name of an encoder -> SoundNet to start from (prepare.py)."""
-    members = []
-    for name, first in start.items():
-        base = authors_encoder(name).state_dict()
-        seen = [views(first, c, count, seed=i) for i, c in enumerate(clips)]
-        progress(f"{name} encoder: {count} views of {len(clips)} clips")
-        samples = [Sample(v, sounds.encode(c.sounds)) for v, c in zip(seen, clips)]
-        for seed in range(seeds):
-            net = copy.deepcopy(first).to(device)
-            fit(net, samples, epochs, 3e-4, 1e-3, joined=0.5, join_from=epochs // 4, seed=seed,
-                progress=lambda e, n, loss: progress(f"  {name} {seed + 1}/{seeds}: {e}/{n} loss {loss:.2f}"))
-            members.append({"base": name, **small(net, base)})
+def train(clips: list[Clip], encoder: nn.Module, *, epochs: int = 32, count: int = 14, device: str = "cpu",
+          progress=print) -> dict:
+    """The person's model, from their recordings and the published encoder (which it changes)."""
+    base = {k: v.cpu().clone() for k, v in encoder.state_dict().items()}
+    torch.manual_seed(0)
+    net = SoundNet(encoder).to(device)
+    samples = [Sample([x.cpu() for x in views(net, c, count, seed=i)], sounds.encode(c.sounds)) for i, c in enumerate(clips)]
+    progress(f"{count} views of {len(clips)} clips")
+    fit(net, samples, epochs, 3e-4, 3e-3, still=min(3, epochs // 8), joined=0.5, join_from=epochs // 5,
+        progress=lambda e, n, loss: progress(f"  {e}/{n} loss {loss:.2f}"))
     said = defaultdict(Counter)
     for c in clips:
         if len(c.words) == len(c.sounds):
             for w, s in zip(c.words, c.sounds):
                 said[w][s] += 1
-    return {"kind": KIND, "format": 1, "language": "he", "members": members,
+    return {"kind": KIND, "format": 1, "language": "he", "encoder": ENCODER["sha256"], "network": small(net, base),
             "said": {w: dict(s) for w, s in said.items()}, "sentences": [normalize(c.text) for c in clips],
             "about": {"clips": len(clips), "minutes": round(sum(len(c.crops) for c in clips) / 25 / 60, 1),
                       "trained": time.strftime("%Y-%m-%d")}}
@@ -692,7 +681,7 @@ def train(clips: list[Clip], start: dict[str, nn.Module], *, seeds: int = 1, epo
 def check(person: dict) -> dict:
     """Raises ValueError unless this is a model this version can read."""
     ok = (isinstance(person, dict) and person.get("kind") == KIND and person.get("format") == 1
-          and person.get("members") and all(m.get("base") in BASES for m in person["members"]))
+          and person.get("encoder") == ENCODER["sha256"] and person.get("network"))
     if not ok:
         raise ValueError("not a deep reading model of this version")
     return person
@@ -717,8 +706,7 @@ def load(vault: Vault, path: Path | None = None) -> dict:
 
 def open_reader(vault: Vault, device: str = "cpu", judge: bool = False) -> DeepReader:
     person = load(vault)
-    encoders = {name: authors_encoder(name) for name in {m["base"] for m in person["members"]}}
-    return DeepReader(person, WordModel.load(WORD_MODEL), encoders, device,
+    return DeepReader(person, WordModel.load(WORD_MODEL), published_encoder(), device,
                       Judge(person["sentences"][-30:], device) if judge else None)
 
 
@@ -741,26 +729,23 @@ def test(reader: DeepReader, clips: list[Clip]) -> dict:
 
 # ---------------------------------------------------------------- command line
 
-def ready(say):
-    """Gets what every person's model needs, once: the word model and the authors' encoders."""
+def ready(say) -> nn.Module:
+    """Gets what every person's model needs, once: the word model, and the encoder it returns."""
     if not WORD_MODEL.exists():
         from . import make_word_model
 
         say("the Hebrew word model (a few minutes) …")
         make_word_model.main([])
-    for name in BASES:
-        say(f"{name} encoder (about 1 GB the first time) …")
-        authors_encoder(name)
+    say("the encoder (1.2 GB the first time) …")
+    return published_encoder()
 
 
 def main(argv: list[str] | None = None):
     ap = argparse.ArgumentParser(prog="python -m silentspeak.deep", description="A deep reading model of one person's lips.")
     ap.add_argument("--device", default="cpu", help="cpu, mps (Apple GPU) or cuda")
     sub = ap.add_subparsers(dest="do", required=True)
-    sub.add_parser("prepare", help="once: the word model, and encoders that write sounds")
     p = sub.add_parser("train", help="a model from an export of the app")
     p.add_argument("export", type=Path)
-    p.add_argument("--seeds", type=int, default=1, help="networks per encoder: more read a little better, and slower")
     p.add_argument("--to", type=Path, metavar="MODEL.pt",
                    help="write the model to this file, not encrypted, for `install` on another computer; do not keep it here")
     p = sub.add_parser("test", help="how well the model reads the test sentences of an export")
@@ -775,28 +760,16 @@ def main(argv: list[str] | None = None):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     say = lambda text: print(text, flush=True)
 
-    if args.do == "prepare":
-        from .prepare import prepare
-
-        ready(say)
-        for name in BASES:
-            say(f"{name} encoder: learning sounds from many people …")
-            prepare(name, device=args.device, progress=say)
-        return
     if args.do == "install":
         person = check(torch.load(args.model, map_location="cpu", weights_only=True))
         ready(say)
         save(person, Vault(load_key()))
         say(f"kept, encrypted, in {MODEL}: the file itself is no longer needed")
     elif args.do == "train":
-        from .prepare import prepare
-
         clips = [c for c in read_export(args.export, sounds.vowelizer()) if not c.test]
         if len(clips) < 20:
             sys.exit("record at least 20 sentences first")
-        ready(say)
-        person = train(clips, {name: prepare(name, device=args.device, progress=say) for name in BASES},
-                       seeds=args.seeds, device=args.device, progress=say)
+        person = train(clips, ready(say), device=args.device, progress=say)
         if args.to:
             _write_atomic(args.to, pack(person))
         else:

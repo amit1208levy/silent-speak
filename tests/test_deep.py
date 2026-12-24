@@ -51,7 +51,7 @@ def samples(n, rng):
 @pytest.fixture(scope="module")
 def taught():
     """A tiny network that learned the made-up lips."""
-    net = SoundNet(tiny_encoder(), width=48)
+    net = SoundNet(tiny_encoder())
     losses = []
     fit(net, samples(60, np.random.default_rng(0)), 16, 3e-3, 1e-2, joined=0.5, join_from=8, batch=160,
         progress=lambda e, n, loss: losses.append(loss))
@@ -64,7 +64,7 @@ def test_a_network_learns_sounds(taught):
     net, losses = taught
     assert losses[-1] < 0.3 * losses[0]
     x, y = lips(["אתה", "הולך", "לישון"], np.random.default_rng(9))
-    best = logprobs(net, [x]).argmax(1)
+    best = logprobs(net, x).argmax(1)
     assert [s for s, before in zip(best, [0, *best]) if s and s != before] == [s for s, b in zip(y, [0, *y]) if s != b]
 
 
@@ -82,6 +82,10 @@ def test_when_each_sound_was_said():
     lp[np.arange(len(path)), path] = -0.01
     assert said_at(lp, y) == pytest.approx([0.2, 0.45, 0.6, 0.75])
     assert said_at(lp[:4], y) is None                            # too short for it
+    y = [2 + k % 9 for k in range(150)]                          # a long clip: over two hundred states to go through
+    lp = np.full((300, 12), -9.0)
+    lp[np.arange(300), np.repeat(y, 2)] = -0.01
+    assert said_at(lp, y) == pytest.approx([(2 * k + 1) / 300 for k in range(150)])
 
 
 def test_joined_sentences_look_like_what_they_say():
@@ -122,7 +126,7 @@ def words():
 
 def person(net, rank=48):
     return {"kind": deep.KIND, "format": 1, "language": "he",
-            "members": [{"base": "first", **small(net, tiny_encoder().state_dict(), rank)}],
+            "encoder": deep.ENCODER["sha256"], "network": small(net, tiny_encoder().state_dict(), rank),
             "said": {"מים": {"majim": 2}}, "sentences": ["אני רוצה מים"], "about": {}}
 
 
@@ -130,7 +134,7 @@ def test_a_small_file_reads_the_same(taught):
     net = taught[0]
     again = grown(small(net, tiny_encoder().state_dict(), rank=48), tiny_encoder())
     x = lips(["אני", "רוצה", "מים"], np.random.default_rng(2))[0]
-    assert np.abs(logprobs(net, [x]) - logprobs(again, [x])).mean() < 0.05
+    assert np.abs(logprobs(net, x) - logprobs(again, x)).mean() < 0.05
 
 
 def test_the_file_is_encrypted_and_checked(taught, tmp_path):
@@ -141,7 +145,7 @@ def test_the_file_is_encrypted_and_checked(taught, tmp_path):
     assert deep.load(vault, path)["said"] == {"מים": {"majim": 2}}
     with pytest.raises(Exception):
         deep.load(Vault(os.urandom(32)), path)
-    for bad in ({}, {"kind": "other"}, {**person(taught[0]), "format": 2}, {**person(taught[0]), "members": [{"base": "../x"}]}):
+    for bad in ({}, {"kind": "other"}, {**person(taught[0]), "format": 2}, {**person(taught[0]), "network": {}}, {**person(taught[0]), "encoder": "another"}):
         with pytest.raises(ValueError):
             deep.save(bad, vault, path)
 
@@ -154,8 +158,7 @@ def test_a_model_moves_to_another_computer(taught, tmp_path, monkeypatch):
     monkeypatch.setattr(deep, "ready", asked.append)
     monkeypatch.setattr(deep, "read_export", lambda path, vowels: [Clip(np.zeros((9, 96, 96), np.uint8), "מים", ["majim"], k > 24) for k in range(30)])
     monkeypatch.setattr(sounds, "vowelizer", lambda: None)
-    monkeypatch.setattr("silentspeak.prepare.prepare", lambda name, **_: name)
-    monkeypatch.setattr(deep, "train", lambda clips, start, **_: {**person(taught[0]), "about": {"clips": len(clips), "minutes": 1.0}})
+    monkeypatch.setattr(deep, "train", lambda clips, encoder, **_: {**person(taught[0]), "about": {"clips": len(clips), "minutes": 1.0}})
     deep.main(["train", "export.zip", "--to", str(tmp_path / "model.pt")])
     assert stat.S_IMODE((tmp_path / "model.pt").stat().st_mode) == 0o600 and not (tmp_path / "deep").exists()
     deep.main(["install", str(tmp_path / "model.pt")])
@@ -171,23 +174,24 @@ def test_a_model_moves_to_another_computer(taught, tmp_path, monkeypatch):
 
 @pytest.fixture(scope="module")
 def reader(taught, words):
-    return DeepReader(person(taught[0]), words, {"first": tiny_encoder()}, weights=Weights(language=0.5, word=0.5))
+    return DeepReader(person(taught[0]), words, tiny_encoder(), weights=Weights(language=0.5, word=0.5))
 
 
 def test_reads_sentences(reader):
     rng = np.random.default_rng(4)
     for text in ("אני רוצה מים", "אתה הולך הביתה", "אני רוצה לישון"):
-        lp = logprobs(reader.nets[0], [lips(text.split(), rng)[0]])
+        lp = logprobs(reader.net, lips(text.split(), rng)[0])
         assert reader.sentences(lp)[0] == text
         near = reader.closest(lp, ["אני הולך הביתה", text, "אתה רוצה מים קרים"], top=2)
         assert near[0] == {"text": text, "sure": True} and len(near) == 2
+        assert reader.closest(lp, [text + "!", text], top=2) == [{"text": text + "!", "sure": True}]       # the same words
         other = reader.closest(lp, ["אתה רוצה מים קרים", "מים"], top=1)          # what was said is not on this list
         assert not other[0]["sure"]
     assert reader.closest(lp, []) == []
 
 
 def test_the_judge_can_change_the_choice(reader, monkeypatch):
-    lp = logprobs(reader.nets[0], [lips(["אני", "רוצה", "מים"], np.random.default_rng(4))[0]])
+    lp = logprobs(reader.net, lips(["אני", "רוצה", "מים"], np.random.default_rng(4))[0])
     others = reader.sentences(lp, top=3)
     monkeypatch.setattr(reader, "judge", lambda texts, whole: [0.0 if others[1].startswith(t) else -1000.0 for t in texts])
     assert reader.sentences(lp)[0] == others[1]
