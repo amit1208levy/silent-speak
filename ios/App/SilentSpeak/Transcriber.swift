@@ -85,12 +85,21 @@ final class Transcriber: ObservableObject {
     /// and after an aloud session, before its pieces are encoded (the phone
     /// cannot hold this model and the lip encoder at once). The next
     /// transcription loads it again.
-    func unload() {
-        guard pending == 0, state != .loading, task != nil else { return }
+    /// Returns the work that lets go of the models themselves (await it
+    /// before loading another large model): WhisperKit's own unloadModels,
+    /// not only dropping it, as after an aloud session build 105 was closed
+    /// by iOS at 2.9 GB while the lip encoder loaded.
+    @discardableResult
+    func unload() -> Task<Void, Never>? {
+        guard pending == 0, state != .loading, let loaded = task else { return nil }
         task = nil
         state = .idle
         wanted = false
-        CrashWatch.shared.doing("מודל התמלול שוחרר")
+        CrashWatch.shared.doing("משחרר את מודל התמלול")
+        return Task.detached(priority: .userInitiated) {
+            if let kit = try? await loaded.value { await kit.unloadModels() }
+            CrashWatch.shared.doing("מודל התמלול שוחרר")
+        }
     }
 
     /// What was said, as text. `samples`: 16 kHz mono. One at a time, in the

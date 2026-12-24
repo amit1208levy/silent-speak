@@ -1,6 +1,7 @@
 import Foundation
 import LipKit
 import MLX
+import os
 import UIKit
 
 /// The user's recordings, their model and its scores; the same rules as the
@@ -182,7 +183,12 @@ final class Coach: ObservableObject {
     @discardableResult
     func loadEncoder() async throws -> Encoder {
         if encoderTask == nil {
-            encoderTask = Task.detached(priority: .userInitiated) { try Encoder() }
+            CrashWatch.shared.doing("טוען את מודל הקריאה (פנוי \(Self.freeMB) MB)")
+            encoderTask = Task.detached(priority: .userInitiated) {
+                let e = try Encoder()
+                CrashWatch.shared.doing("מודל הקריאה נטען")
+                return e
+            }
         }
         do {
             let e = try await encoderTask!.value
@@ -194,6 +200,19 @@ final class Coach: ObservableObject {
             encoderFailed = true
             throw error
         }
+    }
+
+    /// The memory iOS still lets the app take, in MB.
+    nonisolated static var freeMB: Int { Int(os_proc_available_memory() >> 20) }
+
+    /// Waits (at most `seconds`) until iOS lets the app take `mb` more, after
+    /// a large model was let go of. Returns what is free then.
+    nonisolated static func waitForMemory(mb: Int, seconds: Double) async -> Int {
+        let until = Date().addingTimeInterval(seconds)
+        while freeMB < mb, Date() < until {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return freeMB
     }
 
     /// Lets go of the encoder (it loads again when next needed): an aloud

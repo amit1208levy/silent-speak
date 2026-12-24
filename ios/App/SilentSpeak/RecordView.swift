@@ -670,8 +670,10 @@ extension RecordView {
             while drafts.contains(where: { $0.transcribing || ($0.mouth == nil && $0.failure == nil) }) {
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
-            transcriber.unload()
-            CrashWatch.shared.doing("מכין את הווידאו של \(drafts.count) קטעים")
+            await transcriber.unload()?.value
+            // iOS takes a moment to give back what the transcriber held.
+            let free = await Coach.waitForMemory(mb: 1600, seconds: 5)
+            CrashWatch.shared.doing("מכין את הווידאו של \(drafts.count) קטעים (פנוי \(free) MB)")
             for d in drafts where d.prepared == nil && d.failure == nil {
                 // Thrown away meanwhile (the whole talk, or this piece).
                 guard talk.drafts.contains(where: { $0 === d }), let m = d.mouth else { continue }

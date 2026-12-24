@@ -62,8 +62,12 @@ struct TrainView: View {
                     }
                     Button("אמן עכשיו") {
                         // Training needs the memory the transcription model holds.
-                        transcriber.unload()
-                        coach.train(seconds: minutes * 60, fromScratch: fromScratch)
+                        let release = transcriber.unload()
+                        let (seconds, scratch) = (minutes * 60, fromScratch)
+                        Task {
+                            await release?.value
+                            coach.train(seconds: seconds, fromScratch: scratch)
+                        }
                     }
                     .disabled(coach.trainEntries.count < Coach.minToTrain)
                     if coach.trainEntries.count < Coach.minToTrain {
