@@ -5,7 +5,7 @@ from OpenSubtitles 2018 (OPUS), a large body of everyday spoken Hebrew.
     python -m silentspeak.make_word_model [OUT.npz]
 
 Downloads the first 420 MB of the corpus (about 138 million words), takes a few
-minutes and about 6 GB of memory. The corpus: http://www.opensubtitles.org/,
+minutes and about 7 GB of memory. The corpus: http://www.opensubtitles.org/,
 via https://opus.nlpl.eu/OpenSubtitles-v2018.php (Lison & Tiedemann, 2016).
 """
 

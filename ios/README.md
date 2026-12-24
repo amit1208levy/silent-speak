@@ -38,7 +38,9 @@ the reading model than the phone can train (its top layers) can later be
 trained on a computer. "Export to a computer" there writes one zip, not
 encrypted, of `clips.json` and a NumPy file per recording, offered through the
 share sheet (AirDrop, Files) and deleted from the phone once that closes;
-`tools/read_export.py` reads it.
+`tools/read_export.py` reads it, and `python -m silentspeak.deep train` makes a
+deep Hebrew model from it (see the main README). The app cannot use that model
+yet.
 
 Free reading: besides picking the closest sentence from a list, the reader
 writes any sentence made of real Hebrew words (`LipKit/.../FreeReading.swift`).

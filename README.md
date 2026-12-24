@@ -111,6 +111,103 @@ just features), so later steps can reuse them:
 - **Fine-tuning the encoder itself** on everyone's Hebrew recordings (needs a
   GPU), which is the way to a model that reads Hebrew for anyone.
 
+## The deep Hebrew model (trained on a computer)
+
+The personal models of the page and of the iPhone app train a small network on
+top of the big encoder, which itself never learns your lips. `silentspeak/deep.py`
+tunes the encoder too: the twelve layers above its image layers, 170 million
+numbers. It picks out the sentences it knows, and reads any other sentence
+freely, as real Hebrew words.
+
+**With a model file that was trained for you** (after the first `./run.sh`)
+
+```bash
+.venv/bin/pip install -r requirements.txt                  # if you set this up before this model came
+.venv/bin/python -m silentspeak.deep install MODEL.pt      # kept encrypted, like your recordings
+./run.sh
+```
+
+The reading page then has another tab, **Hebrew (my own model)**. The first
+time this downloads about 1.5 GB and builds the word model (a few minutes, 7 GB
+of memory). To have it recognise sentences of your own, add them to
+`sentences/he.txt`, one on a line.
+
+**Training one yourself** took 28 minutes on four server cores; a laptop may
+need an hour or two. `--device cuda` or `--device mps` (a Mac's GPU) should be
+faster, but were not tried. In the app's Train tab choose "Export to a
+computer", then:
+
+```bash
+.venv/bin/pip install "phonikud-onnx>=1.0.6" onnxruntime tokenizers    # optional: better labels
+.venv/bin/python -m silentspeak.deep train EXPORT.zip
+.venv/bin/python -m silentspeak.deep test EXPORT.zip       # on the sentences the app kept for testing
+.venv/bin/python -m silentspeak.deep read VIDEO.mov        # any video of you
+```
+
+### How it works
+
+1. **An encoder that knows more than English.** It starts from
+   [ViSpeR](https://huggingface.co/tiiuae/visper), a lip reader trained on 5,500
+   hours of Arabic, Spanish, French, Chinese and English. From it, a few minutes
+   of Hebrew go further than from the page's English encoder: 45% of the sounds
+   of new sentences wrong instead of 51%.
+2. **Sounds, not letters** (`sounds.py`). Lips show sounds, so the model writes
+   sounds (28 of them and the space), twice per video frame, trained with CTC.
+   Where Phonikud is installed, a sentence's words get the vowels they have in
+   that sentence.
+3. **Your lips** (`deep.py`). Every recording is shown in 14 variations (speed,
+   tilt, size, light, focus, mirrored) with stretches hidden, and half of the
+   time as sentences nobody said: pieces of recordings, joined in the middle of
+   a vowel or a pause that both have.
+4. **From sounds to words** (`wordbeam.py`). A beam search allows only real
+   words: 151,000 of them, with a trigram model of 138 million words of
+   everyday Hebrew subtitles (`make_word_model.py`). With `--judge` (also for
+   `./run.sh`) a Hebrew language model,
+   [DictaLM 3.0](https://huggingface.co/dicta-il/DictaLM-3.0-1.7B-Base), steers
+   the search: a little better, for 3.5 GB more memory and up to ten seconds a
+   sentence. It needs `pip install transformers`.
+5. **Known sentences.** Your recorded sentences and `sentences/he.txt` are also
+   scored whole. The page shows one in green when it is sure: its sounds fit
+   nearly as well as the ones the network writes by itself, and clearly better
+   than the second best sentence.
+
+### How well (measured)
+
+One person, 107 recordings, 8 minutes, mostly said aloud rather than mouthed.
+No model was trained on the sentences it is measured on here. The held-out ones
+were left out in turn, in rounds of training on about 75 recordings each; they
+also set how much the words count and when a sentence is green. The test ones,
+which the app keeps for testing, played no part in any choice, and were read by
+the finished model, trained on the other 94. "Small network" is the kind that
+the page and the phone train, on the same recordings and with the same words.
+
+| | Small network, held-out | **Deep model**, held-out | Small network, test | **Deep model**, test |
+|---|---|---|---|---|
+| Recordings | 37 | 56 | 13 | 13 |
+| **Known sentences**: the right one picked out of 903 | 29 | **56** | 11 | **13** |
+| … and shown in green, as sure | | 53 | | 12 |
+| … a wrong one in green, when the right one is not on the list | | 0 | | 0 |
+| **Any sentence**: words wrong | 91% | **75%** | 93% | **75%** |
+| … letters wrong | 57% | **41%** | 59% | **41%** |
+| … words wrong with `--judge` | | 75% | | 70% |
+
+So known sentences work today. Read freely, about one word in four is exactly
+right: often enough to see what a sentence is about, not enough to rely on.
+For comparison, ViSpeR gets 30 to 49% of the words wrong in French, Spanish,
+Arabic and English, after hundreds of hours of each.
+
+**More recordings help most.** Trained on half of the recordings (3 minutes
+instead of 5½), in one of the rounds, it got 52% of the sounds wrong instead of
+45%, and picked 16 of 19 known sentences instead of all. Record the way you will
+use it: mouthed without sound, if that is the plan.
+
+### Its sources
+
+- Encoder: ViSpeR (Narayan et al., 2024), [CC BY-NC 2.0](https://creativecommons.org/licenses/by-nc/2.0/),
+  so for **non-commercial use**. Downloaded from Hugging Face and checked by its SHA-256.
+- [OpenSubtitles 2018](https://opus.nlpl.eu/OpenSubtitles-v2018.php) (Lison and
+  Tiedemann, 2016), from http://www.opensubtitles.org/.
+
 ## How it works
 
 ```
@@ -127,6 +224,8 @@ camera ─► browser: MediaPipe Face Landmarker (in a Web Worker)
 - `silentspeak/engine.py`: mouth crops, the model, transcription, features
 - `silentspeak/phrasebook.py`: the personal phrase book (stored in `data/phrases`, owner-only permissions)
 - `silentspeak/personal.py`: the personal model: network, training, reading, scoring
+- `silentspeak/deep.py`: the deep Hebrew model: training, reading, files; `sounds.py`: Hebrew words as sounds;
+  `wordbeam.py`: from sounds to real words; `make_word_model.py`: builds the word model
 - `silentspeak/coach.py`: next sentence to record, background training, test scoring
 - `silentspeak/store.py`: profiles and encrypted recordings
 - `sentences/he.txt`, `sentences/en.txt`: the sentence banks (edit freely; about 15% are picked by a fixed hash for testing only)
@@ -146,13 +245,15 @@ features about mouth shapes, not English words. So a Hebrew phrase you
 recorded a few times can be recognized when you mouth it again. That is the
 **My phrases** mode: good for a fixed set of phrases (commands, common
 sentences for someone who cannot speak aloud). For free Hebrew text, use
-**Train**: a personal model that learns Hebrew letters from your own lips.
+**Train**: a personal model that learns Hebrew letters from your own lips, or
+[the deep Hebrew model](#the-deep-hebrew-model-trained-on-a-computer), which
+goes further with the same recordings.
 
 ### The road to open-vocabulary Hebrew
 
-1. **Personal Hebrew model: built (the Train page).** Lip reading one person
-   is much easier than everyone. It improves with every recording; a few
-   hundred sentences should make it useful.
+1. **Personal Hebrew model: built (the Train page, and the deep model).** Lip
+   reading one person is much easier than everyone. It improves with every
+   recording; a few hundred sentences should make it useful.
 2. **General Hebrew model.** Build a dataset the way Auto-AVSR did: Hebrew
    talking-head video (interviews, lectures, Knesset channel), labels from a
    Hebrew speech recognizer (e.g. ivrit.ai's Hebrew Whisper models), mouth
@@ -162,8 +263,8 @@ sentences for someone who cannot speak aloud). For free Hebrew text, use
    are roughly 40–60% word error.
 3. **Language-model correction.** The English mode returns several
    alternatives; a language model (local or an API) choosing the most likely
-   sentence fixes many look-alike errors (p/b/m, f/v). The same applies to
-   Hebrew once there is a Hebrew model.
+   sentence fixes many look-alike errors (p/b/m, f/v). The deep Hebrew model
+   has a word model for this, and `--judge` adds a large language model.
 
 ## Test results (run in a Linux container, CPU)
 
@@ -209,7 +310,8 @@ sentences for someone who cannot speak aloud). For free Hebrew text, use
   account can open the page. That fits one computer and one user; before
   serving it to other people over a network it needs sign-in and per-user
   keys.
-- Only network use: the one-time model download from Hugging Face.
+- Only network use: one-time downloads. The models come from Hugging Face and,
+  for the deep Hebrew model, the subtitles for its word model from OPUS.
 
 ## Licenses
 
@@ -217,4 +319,7 @@ sentences for someone who cannot speak aloud). For free Hebrew text, use
 - Model weights: the authors share them for **non-commercial use**; they were
   trained on LRS3 (TED videos, research use). Fine for a proof of concept;
   a product would need its own weights or a licence.
+- ViSpeR (the deep Hebrew model's encoder, downloaded when it is first used):
+  [CC BY-NC 2.0](https://creativecommons.org/licenses/by-nc/2.0/), Narayan et al. 2024: **non-commercial use**.
+- DictaLM 3.0 (only with `--judge`): Apache 2.0, Dicta.
 - MediaPipe (`web/vendor`): Apache 2.0, Google.
