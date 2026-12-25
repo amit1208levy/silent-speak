@@ -186,6 +186,8 @@ For recording, first put the encoder in the app:
 `/tmp/enc/LipEncoder.mlpackage` into `App/SilentSpeak/Resources/`. For models
 from a computer: `pip install -r ios/tools/requirements-deep.txt`, then
 `python -m silentspeak.phone ios/App/Deep` (7 GB of memory, a few minutes).
+Xcode does not build the app without the folders `App/Whisper` and `App/Deep`:
+make the ones you do not need empty.
 
 LipKit's tests also run on Linux (CPU), with a small patch to MLX: see the
 `lipkit` job in the workflow.

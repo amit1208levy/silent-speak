@@ -215,14 +215,21 @@ jobs:
           fail-on-cache-miss: true
       - name: Generate the Xcode project
         env:
+          GH_TOKEN: ${{ github.token }}
           TEAM_ID: ${{ vars.TEAM_ID }}
           BUNDLE_ID: ${{ vars.BUNDLE_ID || 'app.silentspeak.dev' }}
         run: |
           mkdir -p ios/App/SilentSpeak/Resources
           cp -R build/encoder/LipEncoder.mlpackage ios/App/SilentSpeak/Resources/
           cp -R build/deep/Deep ios/App/Deep
-          brew install xcodegen
-          cd ios/App && xcodegen
+          mkdir ios/App/Whisper                               # Xcode needs the folder; what is in it does not matter here
+          # Homebrew builds XcodeGen from its source on an Intel Mac: 12 minutes.
+          gh release download 2.49.1 --repo yonaskolb/XcodeGen --pattern xcodegen.zip --dir "$RUNNER_TEMP"
+          gh api repos/yonaskolb/XcodeGen/releases/tags/2.49.1 --jq '.assets[] | [.name, .digest] | @tsv'
+          shasum -a 256 "$RUNNER_TEMP/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          lipo -info "$RUNNER_TEMP/xcodegen/bin/xcodegen"
+          cd ios/App && "$RUNNER_TEMP/xcodegen/bin/xcodegen"
       - name: Build without signing
         run: |
           xcodebuild build -project ios/App/SilentSpeak.xcodeproj -scheme SilentSpeak \
