@@ -23,6 +23,7 @@ struct SilentSpeakApp: App {
     var body: some Scene {
         WindowGroup {
             Tabs()
+            .modifier(OpensModels())
             // Everything is made again for another language.
             .id(coaches.current.language)
             .environmentObject(coaches)

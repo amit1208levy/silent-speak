@@ -10,3 +10,8 @@ cryptography>=42
 keyring>=25
 # Only for reading lips from video files (tests/cli); the browser finds faces itself.
 mediapipe>=0.10.14
+# The deep Hebrew model (silentspeak/deep.py): numba compiles its search.
+numba>=0.60
+# Optional, for training it: the vowels of the words in their sentence (better labels), and for
+# `--judge` a Hebrew language model:
+#   pip install "phonikud-onnx>=1.0.6" onnxruntime tokenizers transformers

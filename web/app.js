@@ -1,7 +1,8 @@
-// Silent Speak, reading page: English sentences and the personal phrase book.
+// Silent Speak, reading page: English sentences, Hebrew ones (when this computer
+// has a model of the person's own) and the personal phrase book.
 import { $, badge, createCapture } from "./capture.js";
 
-let mode = "en";               // "en" | "ph"
+let mode = "en";               // "en" | "he" | "ph"
 let phrases = [];
 
 const cap = createCapture({
@@ -25,8 +26,10 @@ async function refreshStatus() {
   try {
     const r = await fetch("api/status");
     if (!r.ok) throw new Error();
-    phrases = (await r.json()).phrases;
+    const status = await r.json();
+    phrases = status.phrases;
     renderPhrases();
+    $("tab-he").classList.toggle("hidden", !status.hebrew);
   } catch {
     badge("Server not reachable: is silentspeak.server running?", "");
   }
@@ -42,7 +45,7 @@ async function post(url, body) {
 
 async function read(clip, matchPhrases) {
   try {
-    const out = await post("api/read", { ...clip, nbest: 3, phrases: matchPhrases });
+    const out = await post("api/read", { ...clip, nbest: 3, phrases: matchPhrases, language: mode === "he" ? "he" : "en" });
     addResult(out, matchPhrases);
     badge(`Ready · ${(out.ms / 1000).toFixed(1)} s`, "");
   } catch (e) {
@@ -73,6 +76,7 @@ function addResult(out, matchPhrases) {
   main.className = "main";
   main.dir = "auto";
   const best = out.phrases && out.phrases[0];
+  const known = out.known && out.known[0];
   if (matchPhrases && best) {
     // A clear winner has a gap to the runner-up; with one phrase there is no gap to judge.
     const clear = best.margin === undefined ? best.distance < 0.25 : best.margin >= 0.015;
@@ -84,17 +88,29 @@ function addResult(out, matchPhrases) {
     alt.textContent = (clear ? "" : "Unsure. ") + out.phrases.map((p) => `${p.label} (${p.distance.toFixed(3)})`).join(" · ");
     li.append(main, alt);
   } else {
+    // Hebrew: a sentence the model knows, when it is sure that one was said; otherwise what it read by itself.
+    if (known && known.sure) {
+      main.classList.add("match");
+      out.text.unshift(known.text);
+    }
     main.textContent = out.text[0] || "(nothing recognised)";
     li.append(main);
   }
   out.text = out.text.filter(Boolean);
   if (out.text.length > 1 || (matchPhrases && best)) {
-    const alt = document.createElement("div");
-    alt.className = "alt";
-    alt.textContent = (matchPhrases ? "English model heard: " : "Also: ") + out.text.slice(matchPhrases ? 0 : 1).join(" · ");
-    li.append(alt);
+    const heard = matchPhrases ? "English model heard: " : known && known.sure ? "Read freely: " : "Also: ";
+    addAlternatives(li, heard, out.text.slice(matchPhrases ? 0 : 1));
   }
+  if (known && !known.sure) addAlternatives(li, "Closest sentence it knows: ", [known.text]);
   $("log").prepend(li);
+}
+
+function addAlternatives(li, label, texts) {
+  const alt = document.createElement("div");
+  alt.className = "alt";
+  alt.dir = "auto";
+  alt.textContent = label + texts.join(" · ");
+  li.append(alt);
 }
 
 function addLine(text, cls) {
@@ -151,15 +167,13 @@ $("enroll-btn").addEventListener("click", () => {
 
 function setMode(m) {
   mode = m;
-  $("tab-en").classList.toggle("active", m === "en");
-  $("tab-ph").classList.toggle("active", m === "ph");
-  $("tab-en").setAttribute("aria-selected", m === "en");
-  $("tab-ph").setAttribute("aria-selected", m === "ph");
-  $("pane-en").classList.toggle("hidden", m !== "en");
-  $("pane-ph").classList.toggle("hidden", m !== "ph");
+  for (const k of ["en", "he", "ph"]) {
+    $("tab-" + k).classList.toggle("active", m === k);
+    $("tab-" + k).setAttribute("aria-selected", m === k);
+    $("pane-" + k).classList.toggle("hidden", m !== k);
+  }
 }
-$("tab-en").onclick = () => setMode("en");
-$("tab-ph").onclick = () => setMode("ph");
+for (const k of ["en", "he", "ph"]) $("tab-" + k).onclick = () => setMode(k);
 
 $("copy").onclick = () => {
   const lines = [...$("log").querySelectorAll("li .main")].reverse().map((d) => d.textContent);

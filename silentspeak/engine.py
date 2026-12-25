@@ -113,16 +113,20 @@ def to_tensor(crops: np.ndarray) -> torch.Tensor:
 
 # ---------------------------------------------------------------------- model
 
+def network(outputs: int) -> E2E:
+    """The authors' network, not trained yet."""
+    conf = json.loads((ASSETS / "model.json").read_text())
+    return E2E(outputs, argparse.Namespace(**(conf if isinstance(conf, dict) else conf[2])))
+
+
 class LipReader:
     def __init__(self, device: str = "cpu", beam_size: int = 20, threads: int | None = None):
         if threads:
             torch.set_num_threads(threads)
-        conf = json.loads((ASSETS / "model.json").read_text())
-        args = argparse.Namespace(**(conf if isinstance(conf, dict) else conf[2]))
         units = (ASSETS / "unigram5000_units.txt").read_text().splitlines()
         self.tokens = ["<blank>"] + [u.split()[0] for u in units] + ["<eos>"]
         self.device = device
-        self.model = E2E(len(self.tokens), args)
+        self.model = network(len(self.tokens))
         state = torch.load(model_path(), map_location="cpu", weights_only=True)
         self.model.load_state_dict(state)
         self.model.to(device).eval()

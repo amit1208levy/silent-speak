@@ -5,6 +5,7 @@ __pycache__/
 .DS_Store
 # model weights and converted models are downloaded or built, never committed
 *.pth
+*.pt
 *.mlpackage/
 *.mlmodelc/
 build/
@@ -16,6 +17,7 @@ xcuserdata/
 *.p12
 *.mobileprovision
 data/
+*.lips
 # Swift packages: local build state
 .build/
 ios/LipKit/Packages/
@@ -23,3 +25,4 @@ ios/LipKit/Package.resolved
 *.xcodeproj/
 ios/App/Info.plist
 ios/App/Whisper/
+ios/App/Deep/

@@ -85,6 +85,8 @@ struct TrainView: View {
                 }
             }
 
+            if let deep = coach.deep { DeepSection(deep: deep) }
+
             Section {
                 ProgressChart()
             } header: {
@@ -157,7 +159,7 @@ struct TrainView: View {
 
             Section("עוד") {
                 NavigationLink("כל המשפטים") { SentencesView() }
-                Button("מחק את כל ההקלטות והמודל", role: .destructive) { confirmErase = true }
+                Button("מחק את כל ההקלטות והמודלים", role: .destructive) { confirmErase = true }
                     .disabled(coach.training)
             }
         }

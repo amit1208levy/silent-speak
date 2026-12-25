@@ -58,6 +58,7 @@ class Clip(BaseModel):
 class ReadRequest(Clip):
     nbest: int = Field(default=3, ge=1, le=5)
     phrases: bool = False  # also match the personal phrase book
+    language: str = Field(default="en", pattern="^(en|he)$")  # he: the person's deep model
 
 
 class EnrollRequest(Clip):
@@ -94,7 +95,8 @@ def decode_clip(clip: Clip) -> np.ndarray:
     return mouth_crops(frames, points)
 
 
-def create_app(reader: LipReader, book: PhraseBook, profiles: Profiles, port: int) -> FastAPI:
+def create_app(reader: LipReader, book: PhraseBook, profiles: Profiles, port: int, hebrew=None) -> FastAPI:
+    """hebrew: the person's DeepReader, when there is one."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
@@ -132,14 +134,16 @@ def create_app(reader: LipReader, book: PhraseBook, profiles: Profiles, port: in
     @app.get("/api/status")
     def status():
         return {"ready": True, "fps": FPS, "min_frames": MIN_FRAMES, "max_frames": MAX_FRAMES,
-                "phrases": book.summary()}
+                "phrases": book.summary(), "hebrew": hebrew is not None}
 
     @app.post("/api/read")
     def read(req: ReadRequest):
+        if req.language == "he" and hebrew is None:
+            raise HTTPException(404, "There is no Hebrew model on this computer yet.")
         try:
             t = time.time()
             crops = decode_clip(req)
-            out = {"text": reader.transcribe(crops, nbest=req.nbest)}
+            out = hebrew.read(crops, req.nbest) if req.language == "he" else {"text": reader.transcribe(crops, nbest=req.nbest)}
             if req.phrases and book.phrases:
                 out["phrases"] = book.match(reader.features(crops))
             out["ms"] = int((time.time() - t) * 1000)
@@ -279,20 +283,37 @@ def create_app(reader: LipReader, book: PhraseBook, profiles: Profiles, port: in
     return app
 
 
+def hebrew_reader(vault: Vault, device: str, judge: bool):
+    """The person's deep model (deep.py), when one was trained or installed on this computer."""
+    if not (DATA / "deep" / "he.bin").exists():
+        return None
+    try:
+        from .deep import open_reader
+
+        log.info("loading your Hebrew model...")
+        return open_reader(vault, device, judge)
+    except Exception as e:  # noqa: BLE001  the rest works without it
+        log.warning("your Hebrew model could not be loaded (%s): see the README", type(e).__name__)
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser(description="Silent Speak lip-reading server (localhost only)")
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--beam", type=int, default=20, help="beam size: smaller is faster, larger a bit more accurate")
     ap.add_argument("--device", default="cpu", help="cpu, mps (Apple GPU) or cuda")
+    ap.add_argument("--judge", action="store_true", help="Hebrew: let a language model choose among the readings (3.5 GB more memory)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     log.info("loading the lip-reading model (first run downloads about 1 GB)...")
     reader = LipReader(device=args.device, beam_size=args.beam)
     book = PhraseBook(DATA / "phrases")
-    profiles = Profiles(DATA / "profiles", Vault(load_key()))
+    vault = Vault(load_key())
+    profiles = Profiles(DATA / "profiles", vault)
+    hebrew = hebrew_reader(vault, args.device, args.judge)
     log.info("ready: open http://127.0.0.1:%d", args.port)
-    uvicorn.run(create_app(reader, book, profiles, args.port), host="127.0.0.1", port=args.port, log_level="warning")
+    uvicorn.run(create_app(reader, book, profiles, args.port, hebrew), host="127.0.0.1", port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

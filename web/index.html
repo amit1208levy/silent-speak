@@ -39,11 +39,16 @@
     <section class="panel">
       <div class="tabs" role="tablist">
         <button role="tab" id="tab-en" class="tab active" aria-selected="true">English (any sentence)</button>
+        <button role="tab" id="tab-he" class="tab hidden" aria-selected="false">Hebrew (my own model)</button>
         <button role="tab" id="tab-ph" class="tab" aria-selected="false">My phrases (any language — Hebrew too)</button>
       </div>
 
       <div id="pane-en" class="pane">
         <p class="hint">Open vocabulary, English only. The model was trained on English TED talks (about 19% word error on its test set; expect more on a webcam).</p>
+      </div>
+
+      <div id="pane-he" class="pane hidden">
+        <p class="hint">Hebrew, read by the model trained on your own recordings. In green: a sentence it knows (from your recordings or <code>sentences/he.txt</code>), which it is far surer of. Any other sentence is read freely, word by word, with mistakes.</p>
       </div>
 
       <div id="pane-ph" class="pane hidden">

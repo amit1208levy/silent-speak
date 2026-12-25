@@ -39,7 +39,7 @@ struct ProgressChart: View {
     /// One point per version (a training that kept the old model repeats it).
     var points: [Point] {
         if measure == .judged {
-            return Dictionary(grouping: coach.judgments, by: \.version)
+            return Dictionary(grouping: coach.judgments.filter { $0.model == nil }, by: \.version)
                 .map { v, js in
                     Point(version: v, value: Double(js.filter(\.right).count) / Double(js.count) * 100,
                           n: js.count, current: true)

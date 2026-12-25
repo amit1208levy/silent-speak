@@ -35,6 +35,13 @@ enum Mouths {
         return (frames, raw)
     }
 
+    /// The frames, each on its own.
+    static func crops(_ data: Data) throws -> [[UInt8]] {
+        let (frames, bytes) = try unpack(data)
+        let n = side * side
+        return (0..<frames).map { Array(bytes[bytes.startIndex + $0 * n ..< bytes.startIndex + ($0 + 1) * n]) }
+    }
+
     /// A NumPy .npy file (uint8, shape frames x side x side): opens with
     /// numpy.load on any computer.
     static func npy(frames: Int, bytes: Data) -> Data {
