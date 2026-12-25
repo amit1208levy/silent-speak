@@ -59,7 +59,7 @@ import Testing
     }
 
     /// Where CI puts the files it makes for the app, and a model of nobody's
-    /// lips at its real size (tools/make_fixtures.py): only its gpu job does.
+    /// lips at its real size (tools/make_fixtures.py): only its app job does.
     static let whole = ProcessInfo.processInfo.environment["LIPKIT_DEEP"].map { URL(fileURLWithPath: $0) }
 
     @Test(.enabled(if: whole != nil)) func theAppsFilesWorkOnThisGPU() throws {
