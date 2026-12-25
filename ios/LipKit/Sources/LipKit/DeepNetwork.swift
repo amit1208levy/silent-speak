@@ -127,6 +127,9 @@ final class DeepNetwork {
         let all = concatenated([none, frames, none])
         let pool = MaxPool2d(kernelSize: 3, stride: 2), low = MLXArray(Float(-100)).asType(type)      // below any swish
         var parts: [MLXArray] = []
+        // A few frames at a time: less memory, and too little work for MLX to
+        // take its faster way (Winograd, from 4096 places), which on a GPU in
+        // 16 bits is not exact enough.
         for from in stride(from: 0, to: t, by: 32) {
             let to = min(from + 32, t)
             var x = stacked((0..<5).map { all[(from + $0)..<(to + $0)] }, axis: -1).asType(type)

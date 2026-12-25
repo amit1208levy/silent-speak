@@ -39,8 +39,31 @@ trained on a computer. "Export to a computer" there writes one zip, not
 encrypted, of `clips.json` and a NumPy file per recording, offered through the
 share sheet (AirDrop, Files) and deleted from the phone once that closes;
 `tools/read_export.py` reads it, and `python -m silentspeak.deep train` makes a
-deep Hebrew model from it (see the main README). The app cannot use that model
-yet.
+deep Hebrew model from it (see the main README).
+
+Models from a computer: the Test tab can read with such a deep model, which
+reads far better than the ones trained on the phone.
+`python -m silentspeak.deep phone OUT.lips --name NAME` writes the trained
+model as one file of about 45 MB. Open that file with the app (from Files,
+AirDrop or a message), or add it in the Train tab ("מודלים מהמחשב"); the Test
+tab then lets the person choose who reads. The file is **not encrypted**, and it
+holds the sentences the model learned from: send it only to your own phone, and
+delete it once the app has it. The app keeps the model encrypted in the vault,
+and deletes the copy that iOS made for it. It does not trust the file: it checks
+every size in it, and keeps the model only if this phone, given a drawing of a
+moving mouth that is in the file, reads in it what the computer did
+(`LipKit/.../DeepReader.swift`; if the GPU does not, the processor is tried).
+The Train tab can also measure a model on the test recordings kept on the
+phone, which no training uses.
+
+What every such model needs and is not personal comes with the app, in the
+folder `Deep` (300 MB, made by CI with `silentspeak/phone.py`): ViSpeR's visual
+encoder in 8 bits, and the Hebrew word model. A person's file holds what
+training changed in that encoder. The network runs on the GPU in 16 bits and
+takes 350 MB of memory, 0.7 GB while it reads; it is loaded only while the Test
+tab uses it, never beside Whisper. On the 13 test recordings of the main README
+the app's code, run on a computer's processor in 16 bits, picked the right known
+sentence every time, and read 74% of the words wrong (Python: 75%).
 
 Free reading: besides picking the closest sentence from a list, the reader
 writes any sentence made of real Hebrew words (`LipKit/.../FreeReading.swift`).
@@ -113,6 +136,7 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | `scripts/testflight.sh` | Signs the app and uploads it to TestFlight (run by CI). |
 | `tools/quantize_whisper.py`, `tools/requirements-whisper.txt` | The Hebrew transcriber: converted by CI on macOS (whisperkittools, pinned), its weights stored in 8 bits, about 0.8 GB in the app. |
 | `tools/make_lexicon.py` | Writes `sentences/he_words.txt`, the dictionary of free reading (pinned source, checked by SHA-256). |
+| `../silentspeak/phone.py`, `tools/requirements-deep.txt` | What models from a computer need, made by CI for the app: ViSpeR's encoder ([CC BY-NC 2.0](https://creativecommons.org/licenses/by-nc/2.0/), so an app with it is for non-commercial use) and a word model of OpenSubtitles 2018, both checked by SHA-256. |
 | `tools/convert_encoder.py` | Converts the visual encoder to Core ML (run by CI; about 1 GB of weights, non-commercial licence). |
 
 ## Building without a Mac
@@ -120,8 +144,9 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 `.github/workflows/ios.yml` does everything on GitHub's machines:
 
 - every pull request: LipKit tests on Linux, the encoder converted to Core ML
-  on Linux (kept in the cache until the conversion changes), then the app is
-  built for iPhone (unsigned) on macOS with the encoder inside;
+  and the files for models from a computer made on Linux (kept in the cache
+  until what makes them changes), then the app is built for iPhone (unsigned)
+  on macOS with all of it inside;
 - every push to `main`, or *Run workflow* in the Actions tab: the app is
   signed and uploaded to TestFlight.
 
@@ -158,7 +183,9 @@ On a Mac with Xcode 27 or later (the iOS 27 SDK, which App Store Connect require
 For recording, first put the encoder in the app:
 `pip install -r ios/tools/requirements-convert.txt`, then
 `python ios/tools/convert_encoder.py /tmp/enc` and copy
-`/tmp/enc/LipEncoder.mlpackage` into `App/SilentSpeak/Resources/`.
+`/tmp/enc/LipEncoder.mlpackage` into `App/SilentSpeak/Resources/`. For models
+from a computer: `pip install -r ios/tools/requirements-deep.txt`, then
+`python -m silentspeak.phone ios/App/Deep` (7 GB of memory, a few minutes).
 
 LipKit's tests also run on Linux (CPU), with a small patch to MLX: see the
 `lipkit` job in the workflow.

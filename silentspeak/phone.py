@@ -44,11 +44,11 @@ def _half(x: torch.Tensor) -> np.ndarray:
 
 def _folded(state: dict, conv: str, norm: str) -> tuple[torch.Tensor, torch.Tensor]:
     """A convolution's weights and bias with the batch norm after it folded in."""
-    w = state[conv + ".weight"].float()
-    gain = state[norm + ".weight"].float() / (state[norm + ".running_var"].float() + 1e-5).sqrt()
-    bias = state[conv + ".bias"].float() if conv + ".bias" in state else 0.0
-    return (w * gain.view(-1, *[1] * (w.ndim - 1)),
-            state[norm + ".bias"].float() + (bias - state[norm + ".running_mean"].float()) * gain)
+    of = lambda k: state[k].double()                           # so that every processor gets the same 16 bits
+    w = of(conv + ".weight")
+    gain = of(norm + ".weight") / (of(norm + ".running_var") + 1e-5).sqrt()
+    bias = of(conv + ".bias") if conv + ".bias" in state else 0.0
+    return w * gain.view(-1, *[1] * (w.ndim - 1)), of(norm + ".bias") + (bias - of(norm + ".running_mean")) * gain
 
 
 def _matrix(name: str, w: torch.Tensor) -> bool:

@@ -11,6 +11,7 @@ via https://opus.nlpl.eu/OpenSubtitles-v2018.php (Lison & Tiedemann, 2016).
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 import urllib.request
@@ -22,7 +23,8 @@ import numpy as np
 from .engine import ROOT
 
 URL = "https://object.pouta.csc.fi/OPUS-OpenSubtitles/v2018/mono/he.txt.gz"
-TAKE = 420_000_000          # bytes of the packed corpus
+TAKE = 420_000_000          # bytes of the packed corpus, and what they must be
+SHA256 = "a817757de556c6fc32f1c765f6efe7ed70c8b7c34685d528c3957a9fd5798ad9"
 MIN_COUNT = 20              # a word seen less often is not in the vocabulary
 KEEP2, KEEP3 = 2, 3         # word pairs and triples seen less often are left to the shorter history
 
@@ -47,13 +49,17 @@ def sentences(chunks):
                     yield s
 
 
-def download(url: str = URL, take: int = TAKE):
+def download(url: str = URL, take: int = TAKE, sha256: str = SHA256):
+    """The first part of a public file, piece by piece; raises after the last one if it was not the expected file."""
     req = urllib.request.Request(url, headers={"Range": f"bytes=0-{take - 1}"})
+    left, seen = take, hashlib.sha256()
     with urllib.request.urlopen(req, timeout=60) as r:
-        left = take
         while left > 0 and (chunk := r.read(min(1 << 22, left))):
             left -= len(chunk)
+            seen.update(chunk)
             yield chunk
+    if seen.hexdigest() != sha256:
+        raise ValueError("the downloaded file is not the expected one")
 
 
 def _discounts(counts: np.ndarray) -> np.ndarray:

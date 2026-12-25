@@ -132,6 +132,15 @@ time this downloads about 1.5 GB and builds the word model (a few minutes, 7 GB
 of memory). To have it recognise sentences of your own, add them to
 `sentences/he.txt`, one on a line.
 
+**On the iPhone**, the app's Test tab reads with the same model. This writes it
+as a file for the app; send it to your own phone, open it with Silent Speak, and
+then delete it, since it holds your sentences and is not encrypted (the app keeps
+it encrypted). More in [ios/README.md](ios/README.md).
+
+```bash
+.venv/bin/python -m silentspeak.deep phone MODEL.lips --name "My model"
+```
+
 **Training one yourself** took 28 minutes on four server cores; a laptop may
 need an hour or two. `--device cuda` or `--device mps` (a Mac's GPU) should be
 faster, but were not tried. In the app's Train tab choose "Export to a
@@ -225,7 +234,7 @@ camera ─► browser: MediaPipe Face Landmarker (in a Web Worker)
 - `silentspeak/phrasebook.py`: the personal phrase book (stored in `data/phrases`, owner-only permissions)
 - `silentspeak/personal.py`: the personal model: network, training, reading, scoring
 - `silentspeak/deep.py`: the deep Hebrew model: training, reading, files; `sounds.py`: Hebrew words as sounds;
-  `wordbeam.py`: from sounds to real words; `make_word_model.py`: builds the word model
+  `wordbeam.py`: from sounds to real words; `make_word_model.py`: builds the word model; `phone.py`: its files for the iPhone app
 - `silentspeak/coach.py`: next sentence to record, background training, test scoring
 - `silentspeak/store.py`: profiles and encrypted recordings
 - `sentences/he.txt`, `sentences/en.txt`: the sentence banks (edit freely; about 15% are picked by a fixed hash for testing only)
@@ -319,7 +328,8 @@ goes further with the same recordings.
 - Model weights: the authors share them for **non-commercial use**; they were
   trained on LRS3 (TED videos, research use). Fine for a proof of concept;
   a product would need its own weights or a licence.
-- ViSpeR (the deep Hebrew model's encoder, downloaded when it is first used):
+- ViSpeR (the deep Hebrew model's encoder, downloaded when it is first used, and
+  in the iPhone app, in 8 bits):
   [CC BY-NC 2.0](https://creativecommons.org/licenses/by-nc/2.0/), Narayan et al. 2024: **non-commercial use**.
 - DictaLM 3.0 (only with `--judge`): Apache 2.0, Dicta.
 - MediaPipe (`web/vendor`): Apache 2.0, Google.

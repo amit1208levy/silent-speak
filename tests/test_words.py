@@ -1,13 +1,15 @@
 """Sounds, the word model and the beam search between them: no model download, no camera."""
 
 import gzip
+import hashlib
+import io
 import math
 
 import numpy as np
 import pytest
 
-from silentspeak import sounds
-from silentspeak.make_word_model import build, sentences
+from silentspeak import make_word_model, sounds
+from silentspeak.make_word_model import build, download, sentences
 from silentspeak.wordbeam import Lexicon, OwnWords, Weights, WordModel, pronunciations, read, word_logp
 
 TEXT = ["אני רוצה מים", "אני רוצה לישון", "אתה רוצה מים", "אני הולך הביתה", "אתה הולך לישון", "היא רוצה מים קרים"] * 30
@@ -63,6 +65,13 @@ def test_corpus_lines_become_plain_sentences():
     packed = gzip.compress(lines.encode())
     chunks = [packed[i:i + 7] for i in range(0, len(packed), 7)]
     assert list(sentences(chunks)) == ["שלום לך מה שלומך", "אני רוצה מים", "בוא הנה"]
+
+
+def test_only_the_expected_corpus_is_used(monkeypatch):
+    monkeypatch.setattr(make_word_model.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"abcdef"))
+    assert b"".join(download(take=4, sha256=hashlib.sha256(b"abcd").hexdigest())) == b"abcd"
+    with pytest.raises(ValueError):
+        list(download(take=4))
 
 
 # ---------------------------------------------------------------- reading
