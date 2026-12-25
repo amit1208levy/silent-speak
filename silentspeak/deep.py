@@ -18,6 +18,7 @@ read   A beam search (wordbeam.py) finds the sentences of real words that fit
     python -m silentspeak.deep test EXPORT.zip         on the sentences kept for testing
     python -m silentspeak.deep install MODEL.pt        a model trained elsewhere (train --to MODEL.pt)
     python -m silentspeak.deep read VIDEO [VIDEO ...]
+    python -m silentspeak.deep phone OUT.lips --name NAME    the model as a file for the iPhone app (phone.py)
 
 The encoder's weights are for non-commercial use only. A person's model is
 kept encrypted, like their recordings (store.py).
@@ -756,6 +757,10 @@ def main(argv: list[str] | None = None):
     p = sub.add_parser("read", help="read the lips in video files")
     p.add_argument("videos", type=Path, nargs="+")
     p.add_argument("--judge", action="store_true", help="let the Hebrew language model choose (3.5 GB more)")
+    p = sub.add_parser("phone", help="write the model for the iPhone app: a file that is not encrypted; the app keeps it encrypted")
+    p.add_argument("to", type=Path, metavar="OUT.lips")
+    p.add_argument("--name", required=True, help="what the app calls it")
+    p.add_argument("--from", dest="model", type=Path, metavar="MODEL.pt", help="this model file, not the one kept here")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     say = lambda text: print(text, flush=True)
@@ -795,6 +800,12 @@ def main(argv: list[str] | None = None):
             for text in found["text"]:
                 say(f"  read freely: {text}")
         faces.close()
+    elif args.do == "phone":
+        from . import phone
+
+        person = check(torch.load(args.model, map_location="cpu", weights_only=True)) if args.model else load(Vault(load_key()))
+        _write_atomic(args.to, phone.person_file(person, args.name, ready(say)))
+        say(f"{args.to}: open it with the app on the phone, then delete it")
 
 
 if __name__ == "__main__":

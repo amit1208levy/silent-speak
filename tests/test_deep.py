@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 import torch
 
-from silentspeak import deep, sounds
+from silentspeak import deep, phone, sounds
 from silentspeak.deep import Clip, DeepReader, Joins, Sample, SoundNet, fit, grown, logprobs, said_at, small, vary
 from silentspeak.make_word_model import build
 from silentspeak.store import Vault
@@ -20,11 +20,11 @@ from silentspeak.wordbeam import Weights, WordModel
 WORDS = ["אני", "רוצה", "מים", "לישון", "הולך", "הביתה", "אתה", "קרים"]
 
 
-def tiny_encoder(seed=0):
+def tiny_encoder(seed=0, width=48):
     from espnet.nets.pytorch_backend.transformer.encoder import Encoder
 
     torch.manual_seed(seed)
-    return Encoder(idim=0, attention_dim=48, attention_heads=4, linear_units=96, num_blocks=2, input_layer="conv3d",
+    return Encoder(idim=0, attention_dim=width, attention_heads=4, linear_units=2 * width, num_blocks=2, input_layer="conv3d",
                    dropout_rate=0.0, positional_dropout_rate=0.0, macaron_style=True, encoder_attn_layer_type="rel_mha",
                    use_cnn_module=True, cnn_module_kernel=7, relu_type="swish").eval()
 
@@ -124,9 +124,9 @@ def words():
     return WordModel(build(text, min_count=2, keep2=1, keep3=1))
 
 
-def person(net, rank=48):
-    return {"kind": deep.KIND, "format": 1, "language": "he",
-            "encoder": deep.ENCODER["sha256"], "network": small(net, tiny_encoder().state_dict(), rank),
+def person(network):
+    return {"kind": deep.KIND, "format": 1, "language": "he", "encoder": deep.ENCODER["sha256"],
+            "network": network if isinstance(network, dict) else small(network, tiny_encoder().state_dict(), rank=48),
             "said": {"מים": {"majim": 2}}, "sentences": ["אני רוצה מים"], "about": {}}
 
 
@@ -204,6 +204,100 @@ def test_whole_way_from_frames(reader):
     assert isinstance(found["text"], list) and all(set(k) == {"text", "sure"} for k in found["known"])
     r = deep.test(reader, [Clip(crops, "אני רוצה מים", ["ani", "roʦe", "majim"], True)])
     assert r["clips"] == 1 and 0 <= r["letters"] and 0 <= r["words"] and r["picked"] in (0, 1) and r["known"] > 100
+
+
+# ---------------------------------------------------------------- the phone's files
+
+def opened(data):
+    """A safetensors file's arrays and notes."""
+    size = int.from_bytes(data[:8], "little")
+    header = json.loads(data[8:8 + size])
+    notes, kinds = header.pop("__metadata__"), {v: k for k, v in phone._TYPES.items()}
+    arrays = {k: np.frombuffer(data[8 + size:][slice(*h["data_offsets"])], kinds[h["dtype"]]).reshape(h["shape"]) for k, h in header.items()}
+    assert 8 + size + sum(a.nbytes for a in arrays.values()) == len(data)
+    return arrays, notes
+
+
+@pytest.fixture(scope="module")
+def on_the_phone():
+    """An encoder, a person's change to it, and the two files."""
+    encoder = tiny_encoder(width=132)                          # over 128: its matrices are kept in 8 bits
+    for m in encoder.modules():
+        if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+            for x, low, high in ((m.weight, 0.7, 1.3), (m.bias, -0.2, 0.2), (m.running_mean, -0.2, 0.2), (m.running_var, 0.5, 1.5)):
+                torch.nn.init.uniform_(x, low, high)
+    base = {k: v.clone() for k, v in encoder.state_dict().items()}
+    net = SoundNet(encoder)
+    with torch.no_grad():
+        for k, p in net.named_parameters():
+            if "frontend" not in k:
+                p += 0.02 * torch.randn(p.shape[0], 3) @ torch.randn(3, p.shape[1]) if p.ndim == 2 else 0.05 * torch.randn_like(p)
+    them = person(small(net, base, 4))
+    encoder.load_state_dict(base)
+    public = phone.encoder_file(encoder)
+    return base, them, public, phone.person_file(them, "a name", encoder)
+
+
+def test_the_phones_files_hold_the_whole_network(on_the_phone):
+    base, them, public, file = on_the_phone
+    (big, public_notes), (own, notes) = opened(public), opened(file)
+    assert notes["name"] == "a name" and notes["encoder"] == public_notes["encoder"] == deep.ENCODER["sha256"]
+    assert json.loads(notes["sentences"]) == them["sentences"] and json.loads(notes["said"]) == them["said"]
+    encoder = tiny_encoder(width=132)
+    net = grown(them["network"], encoder)
+    want = phone.exact(net, own["check.mouth"])
+    assert np.abs(np.exp(want) - np.exp(own["check.reads"])).max() < 0.2          # (the base here has other batch norms)
+    # The same network from the two files alone: every number of it comes from them.
+    state, used = {k: torch.zeros_like(v) for k, v in net.state_dict().items()}, set()
+
+    def take(arrays, name):
+        used.add(name)
+        return torch.from_numpy(np.array(arrays[name], np.float32))
+
+    for k in [k.removesuffix(".running_var") for k in state if k.endswith(".running_var")]:
+        conv = k.replace(".bn", ".conv").replace("conv_module.norm", "conv_module.depthwise_conv")
+        conv = conv.removesuffix(".1") + ".0" if conv.endswith(".1") else conv
+        if "frontend3D" in k:
+            w, b = take(big, "image.first.weight").permute(0, 3, 1, 2)[:, None], take(big, "image.first.bias")
+        elif "trunk" in k:
+            layer, block, part = k.split("trunk.layer")[1].split(".")[:3]
+            name = f"image.{2 * int(layer) - 2 + int(block)}." + {"bn1": "one", "bn2": "two", "downsample": "side"}[part]
+            w, b = take(big, name + ".weight").permute(0, 3, 1, 2), take(big, name + ".bias")
+        else:
+            name = conv.removeprefix("encoder.")
+            w, b = take(own, name + ".weight").permute(0, 2, 1), take(own, name + ".bias")
+        state |= {conv + ".weight": w, k + ".weight": torch.ones_like(b), k + ".bias": b, k + ".running_var": torch.ones_like(b) - 1e-5}
+        state.pop(conv + ".bias", None) if conv + ".bias" not in net.state_dict() else state.update({conv + ".bias": 0 * b})
+    for k, v in net.state_dict().items():
+        name = k.removeprefix("encoder.") if k.startswith("encoder.") else "head." + k
+        if name + ".up" in own:
+            w = take(big, name + ".q") * take(big, name + ".scale")[:, None] + take(own, name + ".up") @ take(own, name + ".down")
+            state[k] = w.view(v.shape)
+        elif name in own and name not in used:
+            state[k] = take(own, name)
+    assert used == {*big, *own} - {"check.mouth", "check.reads"}
+    net.load_state_dict(state)
+    assert np.abs(np.exp(phone.exact(net, own["check.mouth"])) - np.exp(own["check.reads"])).max() < 0.03
+
+
+def test_the_phones_word_model(words):
+    tables = dict(zip(("uni", "ubo", "bk", "bp", "bb", "tk", "tp"), words._tables), words=np.array("\n".join(words.words)))
+    data = phone.words_file(tables)
+    V, start, end, pairs, triples, names, said = np.frombuffer(data, np.uint32, 7, 4).tolist()
+    assert data[:4] == b"SSW1" and (V, start, end, pairs, triples) == (len(words.words), words.start, words.end, len(tables["bk"]), len(tables["tk"]))
+    assert len(data) == 32 + 4 * (6 + 2 * V + V + 1 + pairs + pairs + 1 + triples + V + 1 + V + V + 1) + names + said
+    for bits in (7, 14):
+        x = np.random.default_rng(0).normal(size=500)
+        (low, step), which = phone.few(x, bits)
+        assert which.max() < 1 << bits and np.abs(low + step * which - x).max() <= 0.51 * step
+
+
+def test_the_phone_command(taught, tmp_path, monkeypatch):
+    monkeypatch.setattr(deep, "ready", lambda say: tiny_encoder())
+    torch.save(person(taught[0]), tmp_path / "model.pt")
+    deep.main(["phone", str(tmp_path / "me.lips"), "--name", "שם", "--from", str(tmp_path / "model.pt")])
+    assert stat.S_IMODE((tmp_path / "me.lips").stat().st_mode) == 0o600
+    assert opened((tmp_path / "me.lips").read_bytes())[1]["name"] == "שם"
 
 
 # ---------------------------------------------------------------- the export

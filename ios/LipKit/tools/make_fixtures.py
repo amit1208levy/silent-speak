@@ -1,7 +1,7 @@
 """Reference outputs from the PyTorch code, for LipKit's tests.
 
 Run from the repository root:
-    python ios/LipKit/tools/make_fixtures.py [CLIP.json]
+    PYTHONPATH=. python ios/LipKit/tools/make_fixtures.py [CLIP.json]
 CLIP.json (optional) is a clip saved by the web page's debug export: frames
 as JPEG data URLs and four face points per frame; it gives the crop fixture.
 Writes small safetensors files into ios/LipKit/Tests/LipKitTests/Fixtures.
@@ -77,6 +77,112 @@ def head_fixture():
     save(OUT / "head.safetensors", arrays, {"lengths": lengths, "input": d_in, "hidden": d, "outputs": n_out})
 
 
+def deep_fixture():
+    """A tiny deep reader in the phone's three files (silentspeak/phone.py), and
+    what silentspeak/deep.py computes and reads with it."""
+    import copy
+
+    from silentspeak import deep, phone, sounds                # first: they put third_party on the path
+    from silentspeak.make_word_model import build
+    from silentspeak.wordbeam import Lexicon, OwnWords, WordModel, pronunciations, read
+    from espnet.nets.pytorch_backend.backbones.modules.resnet import BasicBlock
+    from espnet.nets.pytorch_backend.transformer.encoder import Encoder
+
+    nn = torch.nn
+    torch.manual_seed(3)
+    WIDTH = 132                                                # over 128: its matrices are kept as in a real one
+    enc = Encoder(idim=0, attention_dim=WIDTH, attention_heads=4, linear_units=WIDTH, num_blocks=2, input_layer="conv3d",
+                  dropout_rate=0.0, positional_dropout_rate=0.0, macaron_style=True, encoder_attn_layer_type="rel_mha",
+                  use_cnn_module=True, cnn_module_kernel=7, relu_type="swish")
+    # The image layers with few channels, each block as in the real ones.
+    first, trunk = enc.frontend.frontend3D, enc.frontend.trunk
+    first[0], first[1] = nn.Conv3d(1, 4, (5, 7, 7), (1, 2, 2), (2, 3, 3), bias=False), nn.BatchNorm3d(4)
+    trunk.inplanes = 4
+    for k, planes in enumerate((4, 6, 8, 16)):
+        setattr(trunk, f"layer{k + 1}", trunk._make_layer(BasicBlock, planes, 2, stride=1 if k == 0 else 2))
+    enc.embed[0] = nn.Linear(16, WIDTH)
+    for m in enc.modules():
+        if isinstance(m, nn.modules.batchnorm._BatchNorm):
+            for x, low, high in ((m.weight, 0.7, 1.3), (m.bias, -0.2, 0.2), (m.running_mean, -0.2, 0.2), (m.running_var, 0.5, 1.5)):
+                nn.init.uniform_(x, low, high)
+    enc.eval()
+    mouth = deep.to_tensor(phone._nobodys_mouth())[None]
+    with torch.no_grad():                                      # frames that look different, and attention that chooses between them
+        first[0].weight -= first[0].weight.mean(2, keepdim=True)          # sees what moves
+        moved = first[0](mouth).transpose(0, 1).flatten(1)
+        first[1].running_mean.copy_(moved.mean(1))
+        first[1].running_var.copy_(moved.var(1) / 9)
+        seen = enc.frontend(mouth)[0]
+        enc.embed[0].weight *= 0.5 / seen.std(0)
+        enc.embed[0].bias.copy_(-enc.embed[0].weight @ seen.mean(0))
+        for layer in enc.encoders:
+            look = layer.self_attn
+            for x in (look.linear_q.weight, look.linear_pos.weight, look.pos_bias_u, look.pos_bias_v, look.linear_out.weight):
+                x *= 2
+    published = copy.deepcopy(enc.state_dict())
+    net = deep.SoundNet(copy.deepcopy(enc))
+    with torch.no_grad():                                      # "training": a thin change to every matrix, any to the rest
+        for k, p in net.named_parameters():
+            if k.startswith("encoder.frontend"):
+                continue
+            p += (0.1 * torch.randn(p.shape[0], 3) @ torch.randn(3, p.shape[1]) if p.ndim == 2 else 0.1 * torch.randn_like(p))
+    person = {"kind": deep.KIND, "format": 1, "language": "he", "encoder": deep.ENCODER["sha256"],
+              "network": deep.small(net, published, rank=4), "about": {"clips": 3, "minutes": 0.5, "trained": "2026-01-01"},
+              "said": {"מים": {"majim": 2, "maim": 1}, "כל": {"kal": 2}},
+              "sentences": ["אני רוצה לשתות מים", "כל הילדים באים עם אמא", "הוא בא הביתה עם אבא"]}
+    (OUT / "deep_encoder.safetensors").write_bytes(phone.encoder_file(enc))
+    (OUT / "deep_person.safetensors").write_bytes(phone.person_file(person, "מודל לבדיקה", copy.deepcopy(enc)))
+
+    # What the network computes with its numbers as the two files hold them.
+    state = enc.state_dict()
+    for k, w in state.items():
+        if phone._matrix(k, w):
+            q, scale = phone.in_8_bits(w)
+            state[k] = (q * scale[:, None]).view(w.shape)
+    enc.load_state_dict(state)
+    net = deep.grown(person["network"], enc)
+    state = net.state_dict()
+    for k in [k.removesuffix(".running_var") for k in state if k.endswith(".running_var")]:
+        conv = k.replace(".bn", ".conv").replace("conv_module.norm", "conv_module.depthwise_conv")
+        conv = conv.removesuffix(".1") + ".0" if conv.endswith(".1") else conv
+        w, b = phone._folded(state, conv, k)                   # the batch norm in the convolution before it
+        state |= {conv + ".weight": w, conv + ".bias": 0 * b, k + ".weight": 0 * b + 1, k + ".bias": b,
+                  k + ".running_mean": 0 * b, k + ".running_var": 0 * b + 1 - 1e-5}
+    state = {k: v if phone._matrix(k.removeprefix("encoder."), v) or "running" in k or not v.is_floating_point() else v.half().float()
+             for k, v in state.items() if k in net.state_dict()}
+    net.load_state_dict(state)
+    order = [*range(24), *range(22, 0, -1), *range(0, 24, 2), *[7] * 5, *range(3, 13)]     # frames of the file's own drawing
+    arrays = {"order": np.array(order, np.int32), "reads": phone.exact(net, phone._nobodys_mouth()[order])}
+
+    # What is read in made-up clips, where some sounds look like others.
+    lines = ["אני לא רוצה ללכת הביתה", "אני אומר לו את זה", "כל הילדים באים עם אמא", "יש לו קול יפה", "אם אתה רוצה תבוא",
+             "אתה לא בא איתי", "אני רוצה לשתות מים", "הוא בא הביתה עם אבא", "מה אתה עושה היום", "היום אני לא עובד",
+             "תן לו את המים", "אני בא אם אתה בא", "הוא לא אומר מה הוא עושה", "יש לי מים קרים"]
+    model = build([s for i, s in enumerate(lines) for _ in range(3 + i % 5)], min_count=2, keep2=1, keep3=1)
+    for k, bits in (("bp", 7), ("bb", 7), ("tp", 14)):         # as the file rounds them
+        (low, step), which = phone.few(model[k], bits)
+        model[k] = (low + step * which).astype(np.float32)
+    (OUT / "deep_words.bin").write_bytes(phone.words_file(model))
+    words, outputs = WordModel(model), len(sounds.OUTPUTS) + 1
+    lexicon = Lexicon(pronunciations(deep.ways_to_say(words, person["said"]), words, sounds.NUMBER), outputs, words.unigram)
+    own, rng, clips = OwnWords(person["sentences"], words), np.random.default_rng(6), []
+    known = lines[::2] + ["אני רוצה לשתות, מים!"]
+    reader = deep.DeepReader.__new__(deep.DeepReader)          # only closest() is used, which needs nothing of it
+    for text in ("אני רוצה לשתות מים", "אתה לא אומר לו מה הוא עושה", "יש לי קול יפה", "היום כל הילדים באים הביתה",
+                 "אני לא בא עם אבא", "תן לי מים קרים"):
+        y = sounds.encode([sounds.word(w) for w in text.split()])
+        path = [s for c in y for s in ([0] * int(rng.integers(0, 2)) + [c] * int(rng.integers(1, 4)))] + [0]
+        x = rng.normal(size=(len(path), outputs)) * 1.2
+        x[np.arange(len(path)), path] += 4
+        lp = torch.from_numpy(x.astype(np.float32)).log_softmax(-1).numpy()
+        near = reader.closest(lp, [*known, *person["sentences"]], top=3)
+        by_itself = "".join(sounds.OUTPUTS[c - 1] for c, b in zip(lp.argmax(1), [0, *lp.argmax(1)]) if c and c != b)
+        clips.append({"said": text, "itself": by_itself, "free": [r.text for r in read(lp, lexicon, words, own=own, top=5)],
+                      "closest": [n["text"] for n in near], "sure": near[0]["sure"], "against": deep._unlikely(lp, [y])[0]})
+        arrays[f"clip{len(clips) - 1}"] = lp
+    save(OUT / "deep.safetensors", arrays, {"known": known, "clips": clips})
+    for c in clips:
+        print(c)
 
 
 def crop_fixture(clip_json):
@@ -103,6 +209,7 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     ctc_fixture()
     head_fixture()
+    deep_fixture()
     if len(sys.argv) > 1:
         crop_fixture(sys.argv[1])
     print("fixtures written to", OUT)
