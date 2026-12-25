@@ -215,18 +215,15 @@ final class DeepModels: ObservableObject {
         CrashWatch.shared.doing("בודק מודל מהמחשב")
         defer { CrashWatch.shared.doing("המודל מהמחשב נבדק") }
         let vault = vault, pronouncer = pronouncer
-        let known = Set(all.map(\.id))
         let model: Model
         do {
             model = try await Task.detached(priority: .userInitiated) { () async throws -> Model in
                 let file = try Self.contents(of: url), card = try DeepCard(file)
                 let id = SHA256.hash(data: file).prefix(8).map { String(format: "%02x", $0) }.joined()
-                if !known.contains(id) {
-                    try await Self.waitForRoom()
-                    _ = try await Self.open(file, pronouncer)
-                    Memory.clearCache()
-                    try vault.write(file, as: Self.file(id))
-                }
+                try await Self.waitForRoom()
+                _ = try await Self.open(file, pronouncer)
+                Memory.clearCache()
+                try vault.write(file, as: Self.file(id))
                 return Model(id: id, name: card.name.isEmpty ? "מודל מהמחשב" : card.name,
                              clips: card.clips, minutes: card.minutes, trained: card.trained)
             }.value
