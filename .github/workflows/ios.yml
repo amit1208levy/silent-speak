@@ -188,6 +188,52 @@ jobs:
           done
           du -sh build/Whisper/*
 
+  # Temporary, 25 December 2026: GitHub has had no arm64 Mac to give for hours.
+  # Whether the app compiles, meanwhile: on an Intel Mac, with Xcode 26.
+  app-intel:
+    needs: [encoder, deep]
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the newest Xcode 26
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -viE 'beta|_RC' | sort -V | tail -1)"
+          xcodebuild -version
+          swift --version
+          for i in 1 2 3; do xcodebuild -downloadComponent MetalToolchain && break; sleep 20; done
+      - uses: actions/cache/restore@v4
+        with:
+          path: build/encoder
+          key: ${{ needs.encoder.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: build/deep
+          key: ${{ needs.deep.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Generate the Xcode project
+        env:
+          TEAM_ID: ${{ vars.TEAM_ID }}
+          BUNDLE_ID: ${{ vars.BUNDLE_ID || 'app.silentspeak.dev' }}
+        run: |
+          mkdir -p ios/App/SilentSpeak/Resources
+          cp -R build/encoder/LipEncoder.mlpackage ios/App/SilentSpeak/Resources/
+          cp -R build/deep/Deep ios/App/Deep
+          brew install xcodegen
+          cd ios/App && xcodegen
+      - name: Build without signing
+        run: |
+          xcodebuild build -project ios/App/SilentSpeak.xcodeproj -scheme SilentSpeak \
+            -configuration Release -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.log" 2>&1 || failed=1
+          grep -E "error:|SilentSpeak/.*warning:|\*\* BUILD" "$RUNNER_TEMP/build.log" | sort -u | head -80 || true
+          if [ -n "${failed:-}" ]; then tail -60 "$RUNNER_TEMP/build.log"; exit 1; fi
+          app="$(find "$RUNNER_TEMP/dd" -name SilentSpeak.app -type d | head -1)"
+          ls -la "$app" "$app/Deep"
+          plutil -p "$app/Info.plist" | grep -A14 -E "CFBundleDocumentTypes|UTExportedTypeDeclarations|OpeningDocumentsInPlace"
+
   # The iPhone app. On pull requests it is built without signing; on main
   # (or when started by hand) it is signed and uploaded to TestFlight.
   # Does not wait for the LipKit tests (about 10 minutes): they run alongside,
