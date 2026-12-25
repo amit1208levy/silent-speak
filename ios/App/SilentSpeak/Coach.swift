@@ -246,9 +246,9 @@ final class Coach: ObservableObject {
     /// Takes over another coach's encoder (the same model for every
     /// language), so that a change of language does not load it again.
     func adoptEncoder(from other: Coach) {
+        encoderReady = other.encoderReady                     // also if it was let go of since
         guard encoderTask == nil, let task = other.encoderTask else { return }
         encoderTask = task
-        encoderReady = other.encoderReady
     }
 
     func unloadEncoder() {
@@ -932,6 +932,11 @@ final class Coaches: ObservableObject {
         UserDefaults.standard.set(language.rawValue, forKey: "language")
         let next = Coach(language: language)
         next.adoptEncoder(from: current)
+        // Back to the lip encoder, if a model from the computer took its place.
+        if let deep = current.deep, deep.state != .idle {
+            deep.unload()
+            Task { _ = try? await next.loadEncoder() }
+        }
         current = next
     }
 }
