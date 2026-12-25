@@ -74,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: key
-        run: echo "key=lipencoder-${{ hashFiles('ios/tools/convert_encoder.py', 'ios/tools/requirements-convert.txt', 'silentspeak/engine.py', 'third_party/auto_avsr/**') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=lipencoder-reader-${{ hashFiles('ios/tools/convert_encoder.py', 'ios/tools/convert_reader.py', 'ios/tools/requirements-convert.txt', 'silentspeak/engine.py', 'third_party/auto_avsr/**') }}" >> "$GITHUB_OUTPUT"
       - id: cache
         uses: actions/cache@v4
         with:
@@ -89,6 +89,8 @@ jobs:
         run: |
           pip install -q -r ios/tools/requirements-convert.txt
           python ios/tools/convert_encoder.py build/encoder
+          # English mode's ready reader: the same model's decoder and CTC head.
+          python ios/tools/convert_reader.py build/encoder
 
   # What reading with a model trained on a computer needs and is not
   # personal: ViSpeR's encoder in 8 bits, and the Hebrew word model
@@ -233,6 +235,8 @@ jobs:
         run: |
           mkdir -p ios/App/SilentSpeak/Resources
           cp -R build/encoder/LipEncoder.mlpackage ios/App/SilentSpeak/Resources/
+          cp -R build/encoder/LipDecoder.mlpackage build/encoder/LipCTC.mlpackage build/encoder/en_units.txt \
+                ios/App/SilentSpeak/Resources/
       - name: Restore the Hebrew transcriber
         uses: actions/cache/restore@v4
         with:

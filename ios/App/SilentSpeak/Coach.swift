@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import LipKit
 import MLX
+import os
 import UIKit
 
 /// The user's recordings, their model and its scores; the same rules as the
@@ -56,6 +57,10 @@ final class Coach: ObservableObject {
         /// A model from the computer also knows whether the closest sentence
         /// is surely what was said.
         var sure: Bool? = nil
+        /// English: what the ready reader (StockModel) read, with no training.
+        var stock: String? = nil
+        /// False when there is no personal model yet: only the ready reader read.
+        var personal = true
     }
 
     enum Failure: Error { case noFace, leftOut, tooShort, noEncoder }
@@ -104,6 +109,10 @@ final class Coach: ObservableObject {
 
     private var vault: Vault?
     private var encoderTask: Task<Encoder, Error>?
+    /// English's ready reader, loaded on first use.
+    private var stockTask: Task<StockModel, Error>?
+    /// Whether this language reads with no personal model (English only).
+    var hasStock: Bool { language == .english && StockModel.isBundled }
     /// The reading model loads once per launch; the first launch after an
     /// install also prepares it for this phone's chip, which can take a minute.
     @Published private(set) var encoderReady = false
@@ -198,7 +207,12 @@ final class Coach: ObservableObject {
     @discardableResult
     func loadEncoder() async throws -> Encoder {
         if encoderTask == nil {
-            encoderTask = Task.detached(priority: .userInitiated) { try Encoder() }
+            CrashWatch.shared.doing("טוען את מודל הקריאה (פנוי \(Self.freeMB) MB)")
+            encoderTask = Task.detached(priority: .userInitiated) {
+                let e = try Encoder()
+                CrashWatch.shared.doing("מודל הקריאה נטען")
+                return e
+            }
         }
         do {
             let e = try await encoderTask!.value
@@ -210,6 +224,19 @@ final class Coach: ObservableObject {
             encoderFailed = true
             throw error
         }
+    }
+
+    /// The memory iOS still lets the app take, in MB.
+    nonisolated static var freeMB: Int { Int(os_proc_available_memory() >> 20) }
+
+    /// Waits (at most `seconds`) until iOS lets the app take `mb` more, after
+    /// a large model was let go of. Returns what is free then.
+    nonisolated static func waitForMemory(mb: Int, seconds: Double) async -> Int {
+        let until = Date().addingTimeInterval(seconds)
+        while freeMB < mb, Date() < until {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return freeMB
     }
 
     /// Lets go of the encoder (it loads again when next needed): an aloud
@@ -289,7 +316,12 @@ final class Coach: ObservableObject {
                     guard let entry = self.entries.last else { throw Failure.noEncoder }
                     done(.saved(entry, reading))
                 } else {
-                    done(.read(self.read(f)))
+                    var r = self.read(f)
+                    if let s = await self.stockRead(f) {
+                        if r == nil { r = Reading(text: "", closest: [], right: nil, personal: false) }
+                        r?.stock = s
+                    }
+                    done(.read(r))
                 }
             } catch {
                 done(.failed(text, error))
@@ -403,6 +435,26 @@ final class Coach: ObservableObject {
     /// What a model from the computer read, as the screen shows it.
     private func shown(_ r: DeepReader.Reading) -> Reading {
         Reading(text: pronouncer?.shown(r.sounds) ?? r.sounds, sounds: true, free: r.free, closest: r.closest, right: nil, sure: r.sure)
+    }
+
+    /// English: what the ready reader reads in a clip (nil in Hebrew, or if
+    /// it cannot run). One Core ML model at a time (ModelGate).
+    func stockRead(_ f: Features) async -> String? {
+        guard hasStock else { return nil }
+        if stockTask == nil {
+            CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית")
+            stockTask = Task.detached(priority: .userInitiated) { try StockModel() }
+        }
+        guard let stock = try? await stockTask!.value else {
+            stockTask = nil
+            return nil
+        }
+        CrashWatch.shared.doing("הקורא המוכן קורא (\(f.frames) פריימים)")
+        let text = try? await ModelGate.shared.run {
+            try await Task.detached(priority: .userInitiated) { try stock.read(f) }.value
+        }
+        CrashWatch.shared.doing("הקורא המוכן סיים")
+        return text
     }
 
     /// Runs MLX work on the CPU while the app is not in front, else on the GPU.

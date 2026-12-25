@@ -322,7 +322,9 @@ struct RecordView: View {
             transcriberStatus
             deleteLast
         case .test:
-            Text("תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, במילים מהמילון העברי, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
+            Text(coach.language == .english
+                 ? "תגיד בלי קול מה שאתה רוצה באנגלית. הקורא המוכן, וגם המודל שלך כשיש, יכתבו מה הם חושבים שאמרת, ואתה תסמן אם צדק או טעה. ההקלטה עצמה לא נשמרת."
+                 : "תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, במילים מהמילון העברי, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 70)
@@ -447,6 +449,11 @@ struct RecordView: View {
                 Text("מודל גרסה \(m.version), אומן על \(m.trainCount) הקלטות"
                      + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : ""))
                     .font(.footnote).foregroundStyle(.secondary)
+            } else if coach.hasStock {
+                Text("עוד אין מודל אישי לאנגלית: בינתיים קורא מוכן, שלא אומן עליך, קורא מה שאתה אומר. "
+                     + "כדי שיהיה גם מודל אישי, הקלט לפחות \(Coach.minToTrain) משפטים ואמן. יש כרגע \(coach.trainEntries.count).")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             } else {
                 Text("עוד אין מודל. הקלט לפחות \(Coach.minToTrain) משפטים במצב הקלטה, ואז אמן בלשונית אימון. "
                      + "יש כרגע \(coach.trainEntries.count).")
@@ -472,7 +479,7 @@ struct RecordView: View {
     }
 
     private var canRecord: Bool {
-        coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil && deepModel == nil)
+        coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil && deepModel == nil && !coach.hasStock)
             && !(mode.aloud && camera.mic != .on) && !reviewing && camera.faceOK
             && !(mode == .script && script.words.isEmpty)
     }
@@ -723,8 +730,10 @@ extension RecordView {
             while drafts.contains(where: { $0.transcribing || ($0.mouth == nil && $0.failure == nil) }) {
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
-            transcriber.unload()
-            CrashWatch.shared.doing("מכין את הווידאו של \(drafts.count) קטעים")
+            await transcriber.unload()?.value
+            // iOS takes a moment to give back what the transcriber held.
+            let free = await Coach.waitForMemory(mb: 1600, seconds: 5)
+            CrashWatch.shared.doing("מכין את הווידאו של \(drafts.count) קטעים (פנוי \(free) MB)")
             for d in drafts where d.prepared == nil && d.failure == nil {
                 // Thrown away meanwhile (the whole talk, or this piece).
                 guard talk.drafts.contains(where: { $0 === d }), let m = d.mouth else { continue }
@@ -1021,6 +1030,13 @@ struct ReadingView: View {
                 Text("המודל זיהה משפט שהוא מכיר:").font(.footnote).foregroundStyle(.secondary)
                 Text(top.text).font(big ? .title.bold() : .title3.bold())
             }
+            // English: the ready reader, trained on English talks, not on this person.
+            if let stock = reading.stock {
+                Text(reading.personal ? "הקורא המוכן (בלי אימון) כתב:" : "הקורא המוכן כתב (עוד אין מודל אישי):")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text(stock.isEmpty ? "—" : stock)
+                    .font(reading.personal ? .headline : (big ? .title.bold() : .title3.bold()))
+            }
             // Free reading: any sentence of real Hebrew words.
             if let free = reading.free, !free.isEmpty {
                 Text(reading.sure == true ? "בלי הרשימה הוא כתב:" : "המודל כתב:").font(.footnote).foregroundStyle(.secondary)
@@ -1040,7 +1056,9 @@ struct ReadingView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Text(top.text).font(reading.free == nil ? (big ? .title.bold() : .title3.bold()) : .headline)
             }
-            if reading.sounds {
+            if !reading.personal {
+                EmptyView()
+            } else if reading.sounds {
                 // Sounds, in Latin letters: left to right.
                 HStack(spacing: 4) {
                     Text("הצלילים שהמודל ראה:")
