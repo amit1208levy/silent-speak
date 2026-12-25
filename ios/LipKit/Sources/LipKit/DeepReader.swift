@@ -61,7 +61,7 @@ public final class DeepReader: @unchecked Sendable {
     private let own: OwnPairs
     private let pronouncer: Pronouncer
     /// False on a device whose GPU did not pass the file's check.
-    private let gpu: Bool
+    let gpu: Bool
 
     /// - person: the file `python -m silentspeak.deep phone` makes.
     /// - encoder, words: the files of the app's build (silentspeak/phone.py).

@@ -204,8 +204,31 @@ def crop_fixture(clip_json):
          {"note": "frames RGB; points NaN where no face was found"})
 
 
+def nobody(to: Path):
+    """A deep model of nobody's lips at its real size, 45 MB, not committed:
+    CI tries the files it makes for the app with it, on an Apple GPU."""
+    from silentspeak import deep, phone                        # first: they put third_party on the path
+
+    torch.manual_seed(0)
+    encoder, changes = deep.published_encoder(), {}
+    for k, w in encoder.state_dict().items():
+        if phone._matrix(k, w):
+            rows, columns = w.flatten(1).shape
+            thin = 0.2 * float(w.std()) / 8                    # 64 products: a fifth of what the matrix holds
+            changes[k] = [thin * torch.randn(rows, 64), torch.randn(64, columns)]
+    head = {"norm.weight": torch.ones(768), "norm.bias": torch.zeros(768),
+            "out.weight": 0.15 * torch.randn(deep.STEPS * 30, 768), "out.bias": torch.zeros(deep.STEPS * 30)}
+    person = {"kind": deep.KIND, "format": 1, "language": "he", "encoder": deep.ENCODER["sha256"],
+              "network": {"encoder": changes, "head": head}, "said": {}, "sentences": ["אני רוצה לשתות מים"],
+              "about": {"clips": 0, "minutes": 0, "trained": "2026-01-01"}}
+    to.write_bytes(phone.person_file(person, "nobody", encoder))
+
+
 if __name__ == "__main__":
     import sys
+    if len(sys.argv) == 3 and sys.argv[1] == "nobody":
+        nobody(Path(sys.argv[2]))
+        sys.exit()
     OUT.mkdir(parents=True, exist_ok=True)
     ctc_fixture()
     head_fixture()

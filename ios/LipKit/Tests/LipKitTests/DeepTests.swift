@@ -58,6 +58,34 @@ import Testing
         #expect(nothing.free == nil && nothing.closest.isEmpty && !nothing.sure)
     }
 
+    /// Where CI puts the files it makes for the app, and a model of nobody's
+    /// lips at its real size (tools/make_fixtures.py): only its gpu job does.
+    static let whole = ProcessInfo.processInfo.environment["LIPKIT_DEEP"].map { URL(fileURLWithPath: $0) }
+
+    @Test(.enabled(if: whole != nil)) func theAppsFilesWorkOnThisGPU() throws {
+        let at = { (name: String) in Self.whole!.appendingPathComponent(name) }
+        func open(_ type: DType) throws -> DeepReader {
+            try DeepReader(person: Data(contentsOf: at("nobody.lips")), encoder: at("Deep/deep_encoder.safetensors"),
+                           words: at("Deep/he_trigrams.bin"), pronouncer: Self.pronouncer, type: type)
+        }
+        func seconds(_ work: () throws -> Void) rethrows -> Double {
+            let start = Date()
+            try work()
+            return Date().timeIntervalSince(start)
+        }
+        var reader: DeepReader!, reads: [Float] = []
+        let clip = try Self.crops((0..<200).map { $0 * 7 % 24 })                       // eight seconds
+        let loading = try seconds { reader = try open(.float16) }
+        #expect(reader.gpu)
+        let first = try seconds { reads = try reader.logProbs(clip) }, again = try seconds { _ = try reader.read(clip, known: []) }
+        let most = Memory.peakMemory >> 20
+        let exact = try Device.withDefaultDevice(.cpu) { try open(.float32).logProbs(clip) }
+        let off = Self.difference(reads, exact)
+        print("whole size: loaded in \(loading) s, 8 s of lips read in \(first) s and then \(again) s, largest difference \(off),",
+              "memory at most \(most) MB")
+        #expect(off < 0.05)
+    }
+
     @Test func howLikelyALineIsMatchesPyTorch() throws {
         let (a, m) = try fixture("ctc")
         let targets = try json(m["targets"], [[Int]].self), lengths = try json(m["lengths"], [Int].self)
