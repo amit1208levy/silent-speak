@@ -30,6 +30,10 @@ spelling) and model. The language is chosen on the camera screen or in the
 Train tab (`Coaches` in `Coach.swift` makes the coach of that language); the
 transcriber is told the language (it is a Hebrew model: English comes out less
 well, enough to find the place in a script, and the person corrects the texts).
+English also has a ready reader: the visual model was trained on English, and
+its own decoder and CTC head (`tools/convert_reader.py`, Core ML, on the CPU;
+`StockReader` in LipKit decodes) read English in test mode before the person
+has a model of their own, and next to it once they do. Hebrew never loads it.
 
 Mouth crops for a computer: each new recording also keeps its mouth crops
 (`App/SilentSpeak/Mouths.swift`: 96x96 grey per frame, zlib, encrypted in the
@@ -138,6 +142,7 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | `tools/make_lexicon.py` | Writes `sentences/he_words.txt`, the dictionary of free reading (pinned source, checked by SHA-256). |
 | `../silentspeak/phone.py`, `tools/requirements-deep.txt` | What models from a computer need, made by CI for the app: ViSpeR's encoder ([CC BY-NC 2.0](https://creativecommons.org/licenses/by-nc/2.0/), so an app with it is for non-commercial use) and a word model of OpenSubtitles 2018, both checked by SHA-256. |
 | `tools/convert_encoder.py` | Converts the visual encoder to Core ML (run by CI; about 1 GB of weights, non-commercial licence). |
+| `tools/convert_reader.py` | Converts the same model's English decoder and CTC head to Core ML, for English's ready reader (run by CI after the encoder; about 140 MB). |
 
 ## Building without a Mac
 

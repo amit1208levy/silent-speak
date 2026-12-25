@@ -757,3 +757,41 @@ private final class Counter: @unchecked Sendable {
         #expect(p.sounds(of: "Good morning") == "gʊd mɔrnɪŋ")
     }
 }
+
+@Suite struct StockReaderTests {
+    // Pieces as in the authors' units file: "piece number", from 1.
+    let reader = StockReader(units: "<unk> 1\n\u{2581}GOOD 2\n\u{2581}MORN 3\nING 4\n\u{2581}TO 5\n")
+
+    /// A decoder that writes `say` and then stops (or never does).
+    func decoder(_ say: [Int], stops: Bool = true) -> ([Int]) -> [Float] {
+        { ys in
+            var logp = [Float](repeating: -10, count: reader.tokens.count)
+            let i = ys.count - 1
+            logp[i < say.count ? say[i] : (stops ? reader.eos : say.last!)] = 0
+            return logp
+        }
+    }
+
+    @Test func tokensAndText() {
+        #expect(reader.tokens.count == 7)
+        #expect(reader.eos == 6)
+        #expect(reader.text([2, 3, 4]) == "good morning")
+        #expect(reader.text([1, 0, 2, 6]) == "good")
+    }
+
+    @Test func collapse() {
+        #expect(StockReader.collapse([0, 2, 2, 0, 3, 3, 4, 0, 0, 4]) == [2, 3, 4, 4])
+    }
+
+    @Test func readsWithTheDecoder() {
+        #expect(reader.read(ctc: [0, 2, 0], step: decoder([2, 3, 4])) == "good morning")
+    }
+
+    @Test func fallsBackToCTC() {
+        // Stuck on one token, or never stopping: the CTC head's reading.
+        #expect(reader.read(ctc: [5, 5, 0, 2], step: decoder([2, 2, 2, 2])) == "to good")
+        #expect(reader.read(ctc: [2], step: decoder([2, 3, 4, 5], stops: false)) == "good")
+        // Nothing from the decoder at all.
+        #expect(reader.read(ctc: [0, 3, 4], step: decoder([])) == "morning")
+    }
+}
