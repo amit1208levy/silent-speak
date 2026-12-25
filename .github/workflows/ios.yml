@@ -2,10 +2,12 @@ name: iOS
 
 on:
   pull_request:
-    paths: ["ios/**", "sentences/**", "silentspeak/engine.py", "third_party/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "sentences/**", "silentspeak/engine.py", "silentspeak/phone.py", "silentspeak/make_word_model.py",
+            "silentspeak/sounds.py", "third_party/**", ".github/workflows/ios.yml"]
   push:
     branches: [main]
-    paths: ["ios/**", "sentences/**", "silentspeak/engine.py", "third_party/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "sentences/**", "silentspeak/engine.py", "silentspeak/phone.py", "silentspeak/make_word_model.py",
+            "silentspeak/sounds.py", "third_party/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
     inputs:
       testflight:
@@ -82,6 +84,35 @@ jobs:
           pip install -q -r ios/tools/requirements-convert.txt
           python ios/tools/convert_encoder.py build/encoder
 
+  # What reading with a model trained on a computer needs and is not
+  # personal: ViSpeR's encoder in 8 bits, and the Hebrew word model
+  # (silentspeak/phone.py). Made once (1.6 GB to download) and kept in the
+  # cache until the code that makes them changes.
+  deep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "key=deep-${{ hashFiles('silentspeak/phone.py', 'silentspeak/deep.py', 'silentspeak/make_word_model.py', 'silentspeak/sounds.py', 'silentspeak/engine.py', 'sentences/he_sounds.txt', 'ios/tools/requirements-deep.txt', 'third_party/auto_avsr/**') }}" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/Deep
+          key: ${{ steps.key.outputs.key }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Make the files
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q -r ios/tools/requirements-deep.txt
+          python -m silentspeak.phone build/Deep
+          sha256sum build/Deep/*
+
   # Hebrew speech to text, for recordings made aloud: ivrit.ai's Hebrew
   # Whisper (large-v3-turbo, Apache-2.0), converted to Core ML for WhisperKit
   # with Argmax's own tools, both pinned. The conversion checks the Core ML
@@ -138,12 +169,40 @@ jobs:
           done
           du -sh build/Whisper/*
 
+  # The deep reader on an Apple GPU, as on the phone (the lipkit job tests
+  # it on a processor).
+  gpu:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the newest released Xcode 27
+        run: |
+          xcode="$(ls -d /Applications/Xcode_27*.app | grep -viE 'beta|_RC' | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          cat > "$RUNNER_TEMP/gpu.swift" <<'SWIFT'
+          import Metal
+          let d = MTLCreateSystemDefaultDevice()
+          print("GPU:", d?.name ?? "none", "memory", (d?.recommendedMaxWorkingSetSize ?? 0) >> 20, "MB; Metal 3:", d?.supportsFamily(.metal3) ?? false,
+                "Apple 7:", d?.supportsFamily(.apple7) ?? false, "Apple 8:", d?.supportsFamily(.apple8) ?? false)
+          SWIFT
+          swift "$RUNNER_TEMP/gpu.swift"
+          for i in 1 2 3; do xcodebuild -downloadComponent MetalToolchain && break; sleep $((i * 20)); done
+      - name: Test
+        working-directory: ios/LipKit
+        run: |
+          xcodebuild -list | head -20
+          xcodebuild test -scheme LipKit-Package -destination platform=macOS -configuration Release ENABLE_TESTABILITY=YES \
+            -skipPackagePluginValidation -only-testing:LipKitTests/DeepTests 2>&1 | grep -vE "^ *(cd|/|export|builtin)|^$" | tail -150
+
   # The iPhone app. On pull requests it is built without signing; on main
   # (or when started by hand) it is signed and uploaded to TestFlight.
   # Does not wait for the LipKit tests (about 10 minutes): they run alongside,
   # and a pull request is merged only once both are green.
   app:
-    needs: [encoder, whisper]
+    needs: [encoder, deep, whisper]
     # Apple requires the iOS 27 SDK (Xcode 27) for uploads from April 2027.
     runs-on: xcode-27
     timeout-minutes: 60
@@ -191,6 +250,14 @@ jobs:
       - name: Put the transcriber in the app
         # Copied as a folder, already compiled: WhisperKit loads it as it is.
         run: cp -R build/Whisper ios/App/Whisper
+      - name: Restore what models from a computer need
+        uses: actions/cache/restore@v4
+        with:
+          path: build/Deep
+          key: ${{ needs.deep.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Put it in the app
+        run: cp -R build/Deep ios/App/Deep
       - name: Generate the Xcode project
         working-directory: ios/App
         env:

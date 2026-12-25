@@ -53,17 +53,37 @@ targets:
         type: folder
         buildPhase: resources
         optional: true
+      # What reading with a model from the computer needs (silentspeak/phone.py);
+      # put here by CI too (the deep job), and also optional.
+      - path: Deep
+        type: folder
+        buildPhase: resources
+        optional: true
     dependencies:
       - package: LipKit
       - package: WhisperKit
         product: WhisperKit
     # Merged with the generated Info.plist: lets a training keep going in the
-    # background (BackgroundTraining.swift), one identifier per training.
+    # background (BackgroundTraining.swift), one identifier per training; and
+    # the files of models from the computer (.lips) open with the app
+    # (DeepViews.swift), which is given a copy and deletes it.
     info:
       path: Info.plist
       properties:
         BGTaskSchedulerPermittedIdentifiers:
           - $(PRODUCT_BUNDLE_IDENTIFIER).train.*
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: app.silentspeak.lips
+            UTTypeDescription: Silent Speak model
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [lips]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Silent Speak model
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [app.silentspeak.lips]
+        LSSupportsOpeningDocumentsInPlace: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${BUNDLE_ID}

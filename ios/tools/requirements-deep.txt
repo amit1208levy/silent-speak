@@ -1,0 +1,9 @@
+# Versions the files for the app were made and checked with (silentspeak/phone.py).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+numba==0.68.1
+cryptography==51.0.1
+sentencepiece==0.2.3
+six==1.17.0

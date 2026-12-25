@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import LipKit
 import MLX
@@ -38,6 +39,8 @@ final class Coach: ObservableObject {
         let date: Date
         let version: Int
         let right: Bool
+        /// A model from the computer (DeepModels), which has no version here.
+        var model: String? = nil
     }
 
     struct Reading: Equatable {
@@ -50,6 +53,9 @@ final class Coach: ObservableObject {
         let closest: [Ranked]
         /// For test recordings: whether the closest sentence was the right one.
         let right: Bool?
+        /// A model from the computer also knows whether the closest sentence
+        /// is surely what was said.
+        var sure: Bool? = nil
     }
 
     enum Failure: Error { case noFace, leftOut, tooShort, noEncoder }
@@ -91,6 +97,11 @@ final class Coach: ObservableObject {
     /// Recordings whose mouth crops are kept, and their size.
     @Published private(set) var mouths: (count: Int, bytes: Int64) = (0, 0)
 
+    /// Models from the computer (Hebrew only). What changes in them is a
+    /// change here, for the screens.
+    private(set) var deep: DeepModels?
+    private var deepChanges: AnyCancellable?
+
     private var vault: Vault?
     private var encoderTask: Task<Encoder, Error>?
     /// The reading model loads once per launch; the first launch after an
@@ -127,9 +138,22 @@ final class Coach: ObservableObject {
             load()
             refreshMouths()
             refreshWords()
+            openDeep()
         } catch {
             storageFailed = true
         }
+    }
+
+    private func openDeep() {
+        deep = nil
+        guard language == .hebrew, DeepModels.isBundled, let vault, let pronouncer else { return }
+        let models = DeepModels(vault: vault, pronouncer: pronouncer) { [weak self] in
+            guard let self else { return }
+            // Cleared now if the app is back in front, else when it is.
+            if self.away.isSet { self.gpuNeedsClearing = true } else { Compute.clearStaleErrors(gpu: true) }
+        }
+        deepChanges = models.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        deep = models
     }
 
     var trainEntries: [Entry] { entries.filter { !$0.isTest } }
@@ -250,6 +274,11 @@ final class Coach: ObservableObject {
             defer { self.pending -= 1 }
             do {
                 let c = try await crops.value
+                if text == nil, let deep = self.deep, let id = deep.chosen {
+                    guard !self.training else { return done(.read(nil)) }
+                    let r = try await deep.read(c, with: id, known: self.candidates)
+                    return done(.read(self.shown(r)))
+                }
                 let encoder = try await self.loadEncoder()
                 let f = try await ModelGate.shared.run {
                     try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
@@ -291,11 +320,7 @@ final class Coach: ObservableObject {
         let job = Task { @MainActor () throws -> Prepared in
             await previous?.value
             defer { self.pending -= 1 }
-            let c = try await Task.detached(priority: .userInitiated) { () throws -> [[UInt8]] in
-                let (frames, bytes) = try Mouths.unpack(mouth)
-                let n = Mouths.side * Mouths.side
-                return (0..<frames).map { Array(bytes[bytes.startIndex + $0 * n ..< bytes.startIndex + ($0 + 1) * n]) }
-            }.value
+            let c = try await Task.detached(priority: .userInitiated) { try Mouths.crops(mouth) }.value
             let encoder = try await self.loadEncoder()
             let f = try await ModelGate.shared.run {
                 try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
@@ -375,6 +400,11 @@ final class Coach: ObservableObject {
         }
     }
 
+    /// What a model from the computer read, as the screen shows it.
+    private func shown(_ r: DeepReader.Reading) -> Reading {
+        Reading(text: pronouncer?.shown(r.sounds) ?? r.sounds, sounds: true, free: r.free, closest: r.closest, right: nil, sure: r.sure)
+    }
+
     /// Runs MLX work on the CPU while the app is not in front, else on the GPU.
     private func onDevice<R>(_ body: () -> R) -> R {
         away.isSet ? Device.withDefaultDevice(.cpu, body) : body()
@@ -411,11 +441,17 @@ final class Coach: ObservableObject {
 
     // MARK: the person's verdicts
 
-    /// Keeps the person's verdict on what the current model just read.
+    /// Keeps the person's verdict on what the model of the test mode just read.
     @discardableResult
     func judge(right: Bool) -> Judgment? {
-        guard let model else { return nil }
-        let j = Judgment(date: Date(), version: model.version, right: right)
+        let j: Judgment
+        if let id = deep?.chosen {
+            j = Judgment(date: Date(), version: 0, right: right, model: id)
+        } else if let model {
+            j = Judgment(date: Date(), version: model.version, right: right)
+        } else {
+            return nil
+        }
         judgments.append(j)
         try? saveJudgments()
         return j
@@ -428,9 +464,14 @@ final class Coach: ObservableObject {
         try? saveJudgments()
     }
 
-    /// Right and total verdicts for one version of the model.
-    func verdicts(version: Int) -> (right: Int, total: Int) {
-        let js = judgments.filter { $0.version == version }
+    /// Right and total verdicts for one version of the model trained here.
+    func verdicts(version: Int) -> (right: Int, total: Int) { verdicts { $0.model == nil && $0.version == version } }
+
+    /// The same for a model from the computer.
+    func verdicts(model: String) -> (right: Int, total: Int) { verdicts { $0.model == model } }
+
+    private func verdicts(_ of: (Judgment) -> Bool) -> (right: Int, total: Int) {
+        let js = judgments.filter(of)
         return (js.filter(\.right).count, js.count)
     }
 
@@ -487,6 +528,7 @@ final class Coach: ObservableObject {
         vault = try? Vault(folder: language == .hebrew ? "vault" : "vault-\(language.rawValue)")
         storageFailed = vault == nil
         refreshMouths()
+        openDeep()
     }
 
     // MARK: mouth crops
@@ -539,6 +581,7 @@ final class Coach: ObservableObject {
     /// on the held-back recordings); fromScratch starts a new one.
     func train(seconds: Double, fromScratch: Bool = false) {
         guard !training, let vault, trainEntries.count >= Self.minToTrain else { return }
+        deep?.unload()                                        // training needs the memory
         training = true
         stopFlag.set(false)
         progress = 0
@@ -820,6 +863,10 @@ final class Flag: @unchecked Sendable {
 @MainActor
 final class Coaches: ObservableObject {
     @Published private(set) var current: Coach
+    /// A model file from the computer is being checked (DeepViews.swift).
+    @Published var opening = false
+    /// How that went, to tell the person.
+    @Published var notice: String?
 
     init() {
         let saved = UserDefaults.standard.string(forKey: "language").flatMap(Language.init(rawValue:))

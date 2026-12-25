@@ -169,6 +169,7 @@ struct RecordView: View {
         }
         .onAppear {
             if mode.aloud { voiceOn() }
+            if mode == .test { useDeep() }
             script = Script(text: scriptText)
             camera.showMouth = showMouth
             camera.showPoints = showPoints
@@ -185,6 +186,14 @@ struct RecordView: View {
             verdict = nil
             sentence = m == .train ? coach.prompt(test: false) : ""
             if m.aloud { voiceOn() } else { camera.disableAudio() }
+            if m == .test { useDeep() } else if m == .train { leaveDeep() }
+        }
+        .onChange(of: coach.deep?.chosen) { _, chosen in
+            reading = nil
+            verdict = nil
+            message = ""
+            guard mode == .test else { return }
+            if chosen != nil { useDeep() } else { Task { try? await coach.loadEncoder() } }
         }
         .onChange(of: scriptText) { _, t in
             script = Script(text: t)
@@ -317,6 +326,18 @@ struct RecordView: View {
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 70)
+            if let deep = coach.deep, !deep.all.isEmpty {
+                HStack {
+                    Text("מי קורא:").foregroundStyle(.secondary)
+                    Picker("מי קורא", selection: Binding(get: { deep.chosen }, set: { deep.chosen = $0 })) {
+                        ForEach(deep.all) { Text($0.name).tag(String?.some($0.id)) }
+                        Text("המודל שאומן בטלפון").tag(String?.none)
+                    }
+                    .labelsHidden()
+                    .disabled(camera.recording || coach.pending > 0)
+                }
+                .font(.callout)
+            }
         }
     }
 
@@ -364,10 +385,12 @@ struct RecordView: View {
                 }
             }
             .font(.callout)
-        } else if coach.model != nil {
+        } else if coach.model != nil || deepModel != nil {
             // What the model wrote is what counts: reading anything is the aim.
-            // The closest sentence from the list only when there is no such text.
-            Text(reading?.free?.isEmpty == false ? "מה שהמודל כתב נכון, כל המשפט?" : "המשפט מהרשימה נכון?")
+            // The closest sentence from the list only when there is no such
+            // text, or when the model is sure of it (ReadingView).
+            Text(reading?.sure == true ? "זה המשפט שאמרת?"
+                 : reading?.free?.isEmpty == false ? "מה שהמודל כתב נכון, כל המשפט?" : "המשפט מהרשימה נכון?")
                 .font(.headline)
             HStack(spacing: 12) {
                 Button { verdict = coach.judge(right: true) } label: {
@@ -385,8 +408,13 @@ struct RecordView: View {
         }
     }
 
+    /// The model from the computer that reads in this mode, if any.
+    private var deepModel: DeepModels.Model? { mode == .test ? coach.deep?.current : nil }
+
     @ViewBuilder private var status: some View {
-        if coach.canRecord, coach.encoderFailed {
+        if deepModel != nil {
+            EmptyView()                                       // it does not need the encoder
+        } else if coach.canRecord, coach.encoderFailed {
             Button("לא הצלחתי לטעון את מודל הקריאה. לנסות שוב") { Task { try? await coach.loadEncoder() } }
                 .font(.footnote)
         } else if coach.canRecord, !coach.encoderReady {
@@ -401,7 +429,20 @@ struct RecordView: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if mode == .test {
-            if let m = coach.metrics.last {
+            if let deep = coach.deep, let m = deep.current {
+                let v = coach.verdicts(model: m.id)
+                Text("אומן במחשב על \(m.clips) הקלטות" + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : ""))
+                    .font(.footnote).foregroundStyle(.secondary)
+                if deep.state == .loading {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("טוען את המודל… בפעם הראשונה אחרי עדכון זה יכול לקחת כמה דקות.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } else if deep.state == .failed {
+                    Button("לא הצלחתי לטעון את המודל. לנסות שוב") { useDeep() }.font(.footnote)
+                }
+            } else if let m = coach.metrics.last {
                 let v = coach.verdicts(version: m.version)
                 Text("מודל גרסה \(m.version), אומן על \(m.trainCount) הקלטות"
                      + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : ""))
@@ -431,7 +472,7 @@ struct RecordView: View {
     }
 
     private var canRecord: Bool {
-        coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil)
+        coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil && deepModel == nil)
             && !(mode.aloud && camera.mic != .on) && !reviewing && camera.faceOK
             && !(mode == .script && script.words.isEmpty)
     }
@@ -447,7 +488,24 @@ struct RecordView: View {
     private func loadTranscriber() {
         guard Transcriber.isBundled else { return }
         coach.unloadEncoder()
+        coach.deep?.unload()
         Task { try? await transcriber.load() }
+    }
+
+    /// The model from the computer in memory, if it is the one that reads, and
+    /// the other large models out of it.
+    private func useDeep() {
+        guard let deep = coach.deep, let id = deep.chosen, !coach.training else { return }
+        coach.unloadEncoder()
+        transcriber.unload()
+        Task { _ = try? await deep.load(id) }
+    }
+
+    /// Back to the lip encoder, if a model from the computer took its place.
+    private func leaveDeep() {
+        guard let deep = coach.deep, deep.state != .idle else { return }
+        deep.unload()
+        Task { _ = try? await coach.loadEncoder() }
     }
 
     /// A tap starts recording and the next tap stops it. A press held while
@@ -579,6 +637,8 @@ extension RecordView {
             return "ההקלטה נפסלה ולא נשמרה: בחלק גדול ממנה הפה לא נראה טוב. נסה שוב."
         } else if (error as? Coach.Failure) == .tooShort || (error as? Encoder.Failure) == .tooShort {
             return what + "קצר מדי."
+        } else if error is DeepModels.Failure {
+            return "המודל לא הצליח לקרוא את ההקלטה. נסה שוב."
         }
         return what + "ההקלטה לא נשמרה."
     }
@@ -957,12 +1017,20 @@ struct ReadingView: View {
                 Label(right ? "המודל זיהה נכון" : "המודל טעה", systemImage: right ? "checkmark.seal.fill" : "xmark.seal.fill")
                     .foregroundStyle(right ? .green : .red).font(.headline)
             }
+            if reading.sure == true, let top = reading.closest.first {
+                Text("המודל זיהה משפט שהוא מכיר:").font(.footnote).foregroundStyle(.secondary)
+                Text(top.text).font(big ? .title.bold() : .title3.bold())
+            }
             // Free reading: any sentence of real Hebrew words.
             if let free = reading.free, !free.isEmpty {
-                Text("המודל כתב:").font(.footnote).foregroundStyle(.secondary)
-                Text(free).font(big ? .title.bold() : .title3.bold())
+                Text(reading.sure == true ? "בלי הרשימה הוא כתב:" : "המודל כתב:").font(.footnote).foregroundStyle(.secondary)
+                Text(free).font(reading.sure == true ? .headline : big ? .title.bold() : .title3.bold())
             }
-            if let top = reading.closest.first {
+            if reading.sure == false, let top = reading.closest.first {
+                Text("מהמשפטים שהוא מכיר, הכי קרוב (לא בטוח):").font(.footnote).foregroundStyle(.secondary)
+                Text(top.text).font(.headline)
+            }
+            if reading.sure == nil, let top = reading.closest.first {
                 if reading.free == nil, top.p < 0.5 {
                     Label("המודל לא בטוח. אם אמרת משפט שלא ברשימה, הוא לא יכול לבחור אותו: תסתכל על מה שהמודל ראה.",
                           systemImage: "questionmark.circle")
@@ -983,7 +1051,7 @@ struct ReadingView: View {
                 Text("האותיות שהמודל ראה: \(reading.text.isEmpty ? "—" : reading.text)")
                     .font(.callout)
             }
-            if reading.closest.count > 1 {
+            if reading.sure == nil, reading.closest.count > 1 {
                 Text("עוד אפשרויות מהרשימה:").font(.footnote).foregroundStyle(.secondary)
                 ForEach(Array(reading.closest.enumerated()), id: \.offset) { i, r in
                     HStack {

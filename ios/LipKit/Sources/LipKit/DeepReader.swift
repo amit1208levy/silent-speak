@@ -66,21 +66,19 @@ public final class DeepReader: @unchecked Sendable {
     /// - person: the file `python -m silentspeak.deep phone` makes.
     /// - encoder, words: the files of the app's build (silentspeak/phone.py).
     ///
-    /// Throws when the file is not a model this app can read, or when neither
-    /// the GPU nor the CPU computes with it what the computer that made it did.
+    /// Throws when the file is not a model this app can read, when neither
+    /// the GPU nor the CPU computes with it what the computer that made it
+    /// did, or when iOS refuses the work (the app left the screen).
     public init(person: Data, encoder: URL, words: URL, pronouncer: Pronouncer, type: DType = .float16) throws {
         let file = try Tensors(person), card = try DeepCard(file)
         let published = try Tensors(Data(contentsOf: encoder, options: .alwaysMapped))
         guard published.notes["encoder"] == card.encoder else { throw ModelError.badFile }
         let network = try withError { try Compute.run { try DeepNetwork(person: file, encoder: published, type: type) } }
         guard network.outputs == Pronouncer.vocab.count + 1 else { throw ModelError.badFile }
-        if (try? Self.works(network, file)) == true {
-            gpu = true
-        } else if try Device.withDefaultDevice(.cpu, { try Self.works(network, file) }) {
-            gpu = false
-        } else {
-            throw ModelError.badFile
-        }
+        var gpu = false
+        do { gpu = try Self.works(network, file) } catch where !Compute.isBackgroundRefusal(error.localizedDescription) {}
+        guard try gpu || Device.withDefaultDevice(.cpu, { try Self.works(network, file) }) else { throw ModelError.badFile }
+        self.gpu = gpu
         self.card = card
         self.network = network
         self.words = try Trigrams(words)
