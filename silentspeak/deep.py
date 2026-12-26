@@ -88,6 +88,16 @@ def read_export(path: str | Path, vowels=None) -> list[Clip]:
     return out
 
 
+def read_exports(paths: list[Path], vowels=None) -> list[Clip]:
+    """The recordings of several exports, each once: the app divides a big
+    export into files, and an older one holds some of the same recordings."""
+    clips = {}
+    for path in paths:
+        for c in read_export(path, vowels):
+            clips.setdefault((c.date, c.text), c)
+    return list(clips.values())
+
+
 # ------------------------------------------------------------------ variations
 
 def vary(crops: np.ndarray, rng: random.Random) -> np.ndarray:
@@ -746,11 +756,11 @@ def main(argv: list[str] | None = None):
     ap.add_argument("--device", default="cpu", help="cpu, mps (Apple GPU) or cuda")
     sub = ap.add_subparsers(dest="do", required=True)
     p = sub.add_parser("train", help="a model from an export of the app")
-    p.add_argument("export", type=Path)
+    p.add_argument("export", type=Path, nargs="+")
     p.add_argument("--to", type=Path, metavar="MODEL.pt",
                    help="write the model to this file, not encrypted, for `install` on another computer; do not keep it here")
     p = sub.add_parser("test", help="how well the model reads the test sentences of an export")
-    p.add_argument("export", type=Path)
+    p.add_argument("export", type=Path, nargs="+")
     p.add_argument("--judge", action="store_true", help="let the Hebrew language model choose (3.5 GB more)")
     p = sub.add_parser("install", help="keep a model file trained elsewhere, encrypted")
     p.add_argument("model", type=Path)
@@ -771,7 +781,7 @@ def main(argv: list[str] | None = None):
         save(person, Vault(load_key()))
         say(f"kept, encrypted, in {MODEL}: the file itself is no longer needed")
     elif args.do == "train":
-        clips = [c for c in read_export(args.export, sounds.vowelizer()) if not c.test]
+        clips = [c for c in read_exports(args.export, sounds.vowelizer()) if not c.test]
         if len(clips) < 20:
             sys.exit("record at least 20 sentences first")
         person = train(clips, ready(say), device=args.device, progress=say)
@@ -781,9 +791,9 @@ def main(argv: list[str] | None = None):
             save(person, Vault(load_key()))
         say(f"trained on {person['about']['clips']} recordings ({person['about']['minutes']} minutes) -> {args.to or MODEL}")
     elif args.do == "test":
-        clips = [c for c in read_export(args.export) if c.test]
+        clips = [c for c in read_exports(args.export) if c.test]
         if not clips:
-            sys.exit("this export has no test sentences")
+            sys.exit("no test sentences there")
         r = test(open_reader(Vault(load_key()), args.device, args.judge), clips)
         say(f"{r['clips']} test sentences, read freely: {r['words']:.0%} of the words wrong, {r['letters']:.0%} of the letters")
         say(f"picked from {r['known']} known sentences: {r['picked']} of {r['clips']} right")

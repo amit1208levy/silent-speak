@@ -148,7 +148,7 @@ computer", then:
 
 ```bash
 .venv/bin/pip install "phonikud-onnx>=1.0.6" onnxruntime tokenizers    # optional: better labels
-.venv/bin/python -m silentspeak.deep train EXPORT.zip
+.venv/bin/python -m silentspeak.deep train EXPORT.zip      # all of them, if the app made several files
 .venv/bin/python -m silentspeak.deep test EXPORT.zip       # on the sentences the app kept for testing
 .venv/bin/python -m silentspeak.deep read VIDEO.mov        # any video of you
 ```

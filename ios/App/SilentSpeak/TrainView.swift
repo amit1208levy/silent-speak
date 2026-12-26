@@ -13,7 +13,7 @@ struct TrainView: View {
     @State private var fromScratch = false
     @State private var confirmMouths = false
     @State private var exporting = false
-    @State private var exported: ExportedFile?
+    @State private var exported: ExportedFiles?
     @State private var exportNote: String?
 
     var body: some View {
@@ -66,6 +66,7 @@ struct TrainView: View {
                         let (seconds, scratch) = (minutes * 60, fromScratch)
                         Task {
                             await release?.value
+                            await coach.finishWaiting()
                             coach.train(seconds: seconds, fromScratch: scratch)
                         }
                     }
@@ -146,7 +147,10 @@ struct TrainView: View {
                 LabeledContent("הקלטות עם תמונות פה",
                                value: "\(coach.mouths.count) · \(ByteCountFormatter.string(fromByteCount: coach.mouths.bytes, countStyle: .file))")
                 if exporting {
-                    HStack { ProgressView(); Text("מכין קובץ…").foregroundStyle(.secondary) }
+                    HStack {
+                        ProgressView()
+                        Text("מכין קובץ… \(coach.exported) מתוך \(coach.entries.count)").foregroundStyle(.secondary)
+                    }
                 } else {
                     Button("ייצא קובץ למחשב") { export() }
                         .disabled(coach.mouths.count == 0)
@@ -162,6 +166,7 @@ struct TrainView: View {
             }
 
             Section("עוד") {
+                NavigationLink("המשפטים שלי (\(coach.phrases.count))") { PhrasesView() }
                 NavigationLink("כל המשפטים") { SentencesView() }
                 Button("מחק את כל ההקלטות והמודלים", role: .destructive) { confirmErase = true }
                     .disabled(coach.training)
@@ -172,8 +177,8 @@ struct TrainView: View {
                             isPresented: $confirmMouths, titleVisibility: .visible) {
             Button("מחק את תמונות הפה", role: .destructive) { coach.deleteMouths() }
         }
-        .sheet(item: $exported, onDismiss: { Mouths.clearExports() }) { file in
-            ShareSheet(url: file.url) { exported = nil }
+        .sheet(item: $exported, onDismiss: { Mouths.clearExports() }) { files in
+            ShareSheet(urls: files.urls) { exported = nil }
         }
         .confirmationDialog("למחוק הכול? אי אפשר לשחזר.", isPresented: $confirmErase, titleVisibility: .visible) {
             Button("מחק הכול", role: .destructive) { coach.eraseAll() }
@@ -193,11 +198,15 @@ struct TrainView: View {
         Task {
             defer { exporting = false }
             do {
-                let (url, count) = try await coach.exportMouths()
-                exportNote = "בקובץ \(count) הקלטות."
-                exported = ExportedFile(url: url)
+                let made = try await coach.exportMouths()
+                exportNote = (made.files.count == 1 ? "בקובץ \(made.count) הקלטות."
+                              : "\(made.count) הקלטות ב־\(made.files.count) קבצים: שלח את כולם.")
+                    + (made.lost == 0 ? "" : " \(made.lost) הקלטות לא נקראו ואינן שם.")
+                exported = ExportedFiles(urls: made.files)
             } catch {
-                exportNote = "לא הצלחתי להכין את הקובץ."
+                Mouths.clearExports()
+                exportNote = (error as? CocoaError)?.code == .fileWriteOutOfSpace
+                    ? "לא הצלחתי להכין את הקובץ: אין מספיק מקום פנוי בטלפון." : "לא הצלחתי להכין את הקובץ."
             }
         }
     }
@@ -233,18 +242,18 @@ struct SentencesView: View {
 }
 
 /// An exported file waiting to be shared.
-struct ExportedFile: Identifiable {
-    let url: URL
-    var id: String { url.path }
+struct ExportedFiles: Identifiable {
+    let urls: [URL]
+    var id: String { urls.map(\.path).joined(separator: "\n") }
 }
 
-/// The system's share sheet (AirDrop, Files, …) for one file.
+/// The system's share sheet (AirDrop, Files, …) for files.
 struct ShareSheet: UIViewControllerRepresentable {
-    let url: URL
+    let urls: [URL]
     let done: () -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: urls, applicationActivities: nil)
         vc.completionWithItemsHandler = { _, _, _, _ in done() }
         return vc
     }
