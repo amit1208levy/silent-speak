@@ -51,6 +51,11 @@ final class Vault {
         return try AES.GCM.open(AES.GCM.SealedBox(combined: try Data(contentsOf: u)), using: key)
     }
 
+    /// Whether there is a file by that name (nothing is read).
+    func has(_ name: String) -> Bool {
+        (try? url(name)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    }
+
     func delete(_ name: String) throws {
         let u = try url(name)
         if FileManager.default.fileExists(atPath: u.path) { try FileManager.default.removeItem(at: u) }

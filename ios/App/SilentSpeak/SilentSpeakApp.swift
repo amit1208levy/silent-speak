@@ -41,9 +41,13 @@ struct SilentSpeakApp: App {
                 coaches.current.moved(active: p == .active, background: p == .background)
             }
             .onChange(of: phase, initial: true) { _, p in CrashWatch.shared.front(p == .active) }
-            // The transcriber, prepared for the Neural Engine once per build.
-            .task { await transcriber.prepareOnce() }
-            .task { try? await coaches.current.loadEncoder() }
+            // The lip encoder first, which readings and recordings wait for;
+            // then the transcriber, prepared for the Neural Engine once per
+            // build, for minutes.
+            .task {
+                _ = try? await coaches.current.loadEncoder()
+                await transcriber.prepareOnce()
+            }
             .alert("האפליקציה נסגרה באמצע בפעם הקודמת", isPresented: Binding(
                 get: { report != nil }, set: { if !$0 { report = nil } })
             ) {

@@ -12,6 +12,7 @@ Writes, next to the encoder that convert_encoder.py makes:
 - OUT_DIR/en_units.txt: the tokens (SentencePiece pieces), one per line,
   token 1 first; 0 is <blank> and 5048 is <sos>/<eos>.
 Weights in float16. The weights are the encoder's (non-commercial use only).
+On a Mac, EnglishTests (LipKit) compares what comes out with PyTorch.
 """
 import shutil
 import sys
@@ -23,6 +24,8 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from silentspeak.engine import ASSETS, MAX_FRAMES, MIN_FRAMES, LipReader  # noqa: E402
+
+from convert_encoder import PRECISION  # noqa: E402
 
 from espnet.nets.pytorch_backend.transformer import attention  # noqa: E402
 
@@ -112,7 +115,7 @@ def main(out_dir: str) -> None:
                 ct.TensorType(name="tokens", shape=(1, ct.RangeDim(1, MAX_TOKENS, default=4)), dtype=np.int32)],
         outputs=[ct.TensorType(name="logp")],
         minimum_deployment_target=ct.target.iOS17,
-        compute_precision=ct.precision.FLOAT16,
+        compute_precision=PRECISION,
     )
     decoder.short_description = "Auto-AVSR attention decoder (LRS3, English): next-token log-probabilities. Non-commercial use only."
     decoder.save(str(out / "LipDecoder.mlpackage"))
@@ -121,7 +124,7 @@ def main(out_dir: str) -> None:
         inputs=[ct.TensorType(name="memory", shape=(1, ct.RangeDim(MIN_FRAMES, MAX_FRAMES, default=75), 768), dtype=np.float32)],
         outputs=[ct.TensorType(name="ids")],
         minimum_deployment_target=ct.target.iOS17,
-        compute_precision=ct.precision.FLOAT16,
+        compute_precision=PRECISION,
     )
     ctc.short_description = "Auto-AVSR CTC head (LRS3, English): best token per frame. Non-commercial use only."
     ctc.save(str(out / "LipCTC.mlpackage"))
