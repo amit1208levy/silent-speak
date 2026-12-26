@@ -278,6 +278,9 @@ final class Coach: ObservableObject {
         if encoderTask == nil {
             CrashWatch.shared.doing("טוען את מודל הקריאה (פנוי \(Self.freeMB) MB)")
             encoderTask = Task.detached(priority: .userInitiated) {
+                // After an update iOS prepares the transcriber, for minutes,
+                // and that takes memory too.
+                _ = await Self.waitForMemory(mb: 1000, seconds: 300)
                 let e = try Encoder()
                 CrashWatch.shared.doing("מודל הקריאה נטען")
                 return e
@@ -299,11 +302,12 @@ final class Coach: ObservableObject {
     /// The memory iOS still lets the app take, in MB.
     nonisolated static var freeMB: Int { Int(os_proc_available_memory() >> 20) }
 
-    /// Waits (at most `seconds`) until iOS lets the app take `mb` more, after
-    /// a large model was let go of. Returns what is free then.
+    /// Waits (at most `seconds`) until iOS lets the app take `mb` more, while
+    /// or after another large model holds it. Returns what is free then (0:
+    /// not known).
     nonisolated static func waitForMemory(mb: Int, seconds: Double) async -> Int {
         let until = Date().addingTimeInterval(seconds)
-        while freeMB < mb, Date() < until {
+        while (1..<mb).contains(freeMB), Date() < until {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return freeMB
@@ -634,7 +638,10 @@ final class Coach: ObservableObject {
         if stockTask == nil {
             stockState = .loading
             CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית (פנוי \(Self.freeMB) MB)")
-            stockTask = Task.detached(priority: .userInitiated) { try StockModel() }
+            stockTask = Task.detached(priority: .userInitiated) {
+                _ = await Self.waitForMemory(mb: 600, seconds: 300)
+                return try StockModel()
+            }
         }
         let mine = stockTask!
         do {

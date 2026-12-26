@@ -34,7 +34,7 @@ struct TeachView: View {
                 Button("שמור את ההקלטה הזו לאימון") { save(Self.answer(of: reading)) }
                     .font(.callout)
             } else {
-                Text("מה אמרת באמת?").font(.headline)
+                Text(reading.personal ? "מה אמרת באמת?" : "מה אמרת באמת? תקן את מה שלא נכון:").font(.headline)
                 ForEach(guesses, id: \.self) { guess in
                     Button(guess) { save(guess) }
                         .buttonStyle(.bordered)
@@ -54,7 +54,7 @@ struct TeachView: View {
                     Text(reading.personal ? "למד את המודל" : "שמור לאימון").frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(Coach.textProblem(text, language: coach.language) != nil)
+                .disabled(Coach.textProblem(text, language: coach.language) != nil || unchanged)
                 Text("ההקלטה תישמר לאימון, מוצפנת ורק בטלפון" + (reading.personal ? ", והמודל יזהה את המשפט הזה מעכשיו" : "")
                      + ". בלי זה היא לא נשמרת.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -84,6 +84,9 @@ struct TeachView: View {
         let wrong = TextNorm.normalize(Self.answer(of: reading))
         return reading.closest.map(\.text).filter { TextNorm.normalize($0) != wrong }
     }
+
+    /// Still what was just marked wrong: not to be saved as what was said.
+    private var unchanged: Bool { TextNorm.normalize(text) == TextNorm.normalize(Self.answer(of: reading)) }
 
     /// What the reading says was said: the text that the person marks.
     static func answer(of reading: Coach.Reading) -> String {

@@ -526,7 +526,8 @@ struct RecordView: View {
             if coach.stockState == .loading {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("טוען את הקורא לאנגלית…").font(.footnote).foregroundStyle(.secondary)
+                    Text("טוען את הקורא לאנגלית… מיד אחרי עדכון זה יכול לקחת כמה דקות.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             } else if coach.stockState == .failed {
                 Button("לא הצלחתי לטעון את הקורא לאנגלית. לנסות שוב") { useReader() }.font(.footnote)
