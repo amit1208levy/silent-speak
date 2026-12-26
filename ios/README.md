@@ -84,6 +84,34 @@ reads them (and those of older versions), and `python -m silentspeak.deep train
 EXPORT.zip [MORE.zip ..]` makes a deep Hebrew model from them (see the main
 README).
 
+Whispers: the aim is two models that read together in the Test tab, one from
+the lips and one from a whisper's sound, each trained on its own (the lips
+model never sees the sound, the whisper model never sees the video), and a
+third, also trained on its own, that lifts the person's whisper out of the
+room's noise and other voices. The first step collects what they need: the
+Recording tab's whisper option turns the microphone on, and each recording
+comes with the sound under its frames (`Camera.takeClip`: 16 kHz, from the
+first frame's tick). `Hush` in LipKit decides whether to keep it: the whisper
+band (above 1.5 kHz) must rise 8 dB above the room, at most a quarter of the
+frames with sound may be voiced (a pitch between 70 and 400 Hz: speech aloud,
+the person's or anyone's nearby; a hum is not, it never stops), and at least
+60% of them must come while the lips move (a sound while the mouth is still is
+someone else's). Otherwise only the video is saved, as before, and the screen
+says why, with the numbers, so that the limits can be set from what people
+report without the sound leaving their phone. A whispered recording always
+keeps its mouth crops; its sound is kept in the vault like the rest
+(`App/SilentSpeak/Sounds.swift`: 16-bit samples, with what was measured and the
+microphone iOS used), deleted with the recording or on its own in the Train
+tab, and exported as a WAV beside the crops (`sound`, `soundOffset`, `hush` and
+`mic` in `clips.json`; `tools/read_export.py` reads them). The room's own
+sound, to mix into clean whispers while training, is in each recording's first
+moments, before the whisper begins. Next: the whisper model, trained on a
+computer from such exports; then both read together in the Test tab, the
+whisper's part only where Hush finds it in step with the lips, and only once
+that reads better than the lips alone on held-out sentences: whispered in
+quiet, with noise and other voices mixed in, and with the sound of another
+sentence, which must leave what the lips read as it was.
+
 Models from a computer: the Test tab can read with such a deep model, which
 reads far better than the ones trained on the phone.
 `python -m silentspeak.deep phone OUT.lips --name NAME` writes the trained
@@ -183,6 +211,7 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | `../silentspeak/phone.py`, `tools/requirements-deep.txt` | What models from a computer need, made by CI for the app: ViSpeR's encoder ([CC BY-NC 2.0](https://creativecommons.org/licenses/by-nc/2.0/), so an app with it is for non-commercial use) and a word model of OpenSubtitles 2018, both checked by SHA-256. |
 | `tools/convert_encoder.py` | Converts the visual encoder to Core ML (run by CI; about 1 GB of weights, non-commercial licence). |
 | `tools/convert_reader.py` | Converts the same model's English decoder and CTC head to Core ML, for English's ready reader (run by CI after the encoder; about 140 MB). |
+| `LipKit/Sources/LipKit/Hush.swift`, `App/SilentSpeak/Sounds.swift` | A whispered recording's sound: whether it is the person's whisper (Hush), and how it is kept and exported. |
 
 ## Building without a Mac
 

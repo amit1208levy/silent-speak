@@ -66,13 +66,22 @@ enum Mouths {
         let frames: Int
         let test: Bool
         let language: String
+        /// A whispered recording's sound, when it was kept (Sounds): a WAV file
+        /// (16 kHz mono) whose first sample is `soundOffset` seconds after the
+        /// first frame, what Hush measured in it, and the microphone.
+        var sound: String? = nil
+        var soundOffset: Double? = nil
+        var hush: Hush.Measures? = nil
+        var mic: String? = nil
     }
 
     /// What an export made: its files (several when there is much to send),
-    /// the recordings in them, and how many could not be read.
+    /// the recordings in them, how many of those have their sound, and how
+    /// many could not be read.
     struct Exported: Sendable {
         let files: [URL]
         let count: Int
+        let sounds: Int
         let lost: Int
     }
 
@@ -83,7 +92,8 @@ enum Mouths {
     /// Writes every recording that has its mouth crops into a zip in the
     /// app's temporary folder, and what does not fit into another: clips.json
     /// (the texts) and a picture of each recording's crops (MouthSheet), or
-    /// their bytes as a .npy where no picture can be made.
+    /// their bytes as a .npy where no picture can be made, and a whispered
+    /// recording's sound as a .wav where it was kept.
     /// The files are not encrypted; they are deleted when sharing is over (and
     /// at the next launch, if the app was closed meanwhile).
     static func export(_ entries: [Coach.Entry], language: Language, from vault: Vault,
@@ -95,7 +105,7 @@ enum Mouths {
             .replacingOccurrences(of: ":", with: "")
         let work = exportRoot.appendingPathComponent("work", isDirectory: true)
         defer { try? fm.removeItem(at: work) }
-        var files: [URL] = [], count = 0, lost = 0
+        var files: [URL] = [], count = 0, sounds = 0, lost = 0
         var listed: [Listed] = [], bytes = 0
         func folder() throws -> URL {
             let part = files.isEmpty ? "" : "-\(files.count + 1)"
@@ -109,6 +119,7 @@ enum Mouths {
             files.append(try zipped(dir, listed))
             try fm.removeItem(at: dir)
             count += listed.count
+            sounds += listed.filter { $0.sound != nil }.count
             listed = []
             bytes = 0
         }
@@ -124,20 +135,33 @@ enum Mouths {
                     lost += 1                      // one bad recording does not keep the others here
                     return
                 }
-                if !listed.isEmpty, bytes + data.count > mostInFile {
+                // Its sound, if it was whispered and kept; it goes without it
+                // if that cannot be read.
+                let heard = (try? vault.read("\(e.id).sound")).flatMap { try? Sounds.unpack($0) }
+                let wav = heard.map { Sounds.wav(pcm: $0.pcm) }
+                let size = data.count + (wav?.count ?? 0)
+                if !listed.isEmpty, bytes + size > mostInFile {
                     try finish()
                     dir = try folder()
                 }
                 try data.write(to: dir.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
-                listed.append(Listed(file: name, text: e.text, date: e.date, frames: frames, test: e.isTest,
-                                     language: language.rawValue))
-                bytes += data.count
+                var item = Listed(file: name, text: e.text, date: e.date, frames: frames, test: e.isTest,
+                                  language: language.rawValue)
+                if let heard, let wav {
+                    item.sound = "\(e.id).wav"
+                    try wav.write(to: dir.appendingPathComponent(item.sound!), options: [.atomic, .completeFileProtection])
+                    item.soundOffset = heard.info.offset
+                    item.hush = heard.info.measures
+                    item.mic = heard.info.mic
+                }
+                listed.append(item)
+                bytes += size
             }
             progress(i + 1)
         }
         guard !listed.isEmpty else { throw Failure.badFile }
         try finish()
-        return Exported(files: files, count: count, lost: lost)
+        return Exported(files: files, count: count, sounds: sounds, lost: lost)
     }
 
     /// A zip, beside the work folder, of a folder of recordings and the list of them.

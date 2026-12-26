@@ -6,7 +6,9 @@ import UIKit
 /// The one camera screen. Three modes:
 /// - Recording: a training sentence to say without a voice; saved for
 ///   training. One at a time, or one after the other without stopping, with a
-///   tap at the end of each.
+///   tap at the end of each. Or whispered (the whisper option): the sound is
+///   kept with the recording when it is the person's whisper (Hush), for a
+///   whisper model that is to read together with the lips.
 /// - Aloud: talk freely, aloud, for as long as you like; the speech is cut at
 ///   its pauses into pieces of up to 20 s, each is transcribed (Hebrew
 ///   Whisper, on the phone) while you go on talking, and at the end you
@@ -44,6 +46,10 @@ struct RecordView: View {
     @SceneStorage("record.sentence") private var sentence = ""
     /// Recording mode: sentence after sentence without stopping.
     @AppStorage("record.running") private var running = false
+    /// Recording mode: whispered, the microphone on.
+    @AppStorage("record.whisper") private var whisper = false
+    /// What was measured in the last whispered recording.
+    @State private var heardLine = ""
     /// Recording was asked for (a tap, or a press still held) and starts as
     /// soon as the mouth is seen well.
     @State private var armed = false
@@ -117,7 +123,7 @@ struct RecordView: View {
                     .padding(10)
                 }
                 .overlay {
-                    if camera.state == .denied || (mode.aloud && camera.mic == .denied) {
+                    if camera.state == .denied || (micWanted && camera.mic == .denied) {
                         Text(camera.state == .denied ? "אין גישה למצלמה. אפשר לתת אותה בהגדרות ← Silent Speak."
                              : "אין גישה למיקרופון. אפשר לתת אותה בהגדרות ← Silent Speak.")
                             .multilineTextAlignment(.center).padding()
@@ -177,7 +183,7 @@ struct RecordView: View {
             })
         }
         .onAppear {
-            if mode.aloud { voiceOn() }
+            if mode.aloud { voiceOn() } else if whispering { camera.enableAudio() }
             if mode == .test { useReader() }
             script = Script(text: scriptText)
             camera.showMouth = showMouth
@@ -201,13 +207,17 @@ struct RecordView: View {
             camera.start()
         }
         .onChange(of: showMouth) { _, on in camera.showMouth = on }
+        .onChange(of: whisper) { _, on in
+            guard mode == .train else { return }
+            if on { camera.enableAudio() } else { camera.disableAudio() }
+        }
         .onChange(of: mode) { _, m in
             clearReading()
             last = nil
             sentence = m == .train ? coach.prompt(test: false) : ""
             // The transcriber takes a gigabyte that only the aloud modes need.
             let freed = m.aloud ? nil : transcriber.unload()
-            if m.aloud { voiceOn() } else { camera.disableAudio() }
+            if m.aloud { voiceOn() } else if m == .train && whisper { camera.enableAudio() } else { camera.disableAudio() }
             if m == .test { useReader(after: freed) } else if m == .train { leaveDeep() }
         }
         .onChange(of: coach.deep?.chosen) { _, chosen in
@@ -237,7 +247,13 @@ struct RecordView: View {
         tested = nil
         taught = nil
         message = ""
+        heardLine = ""
     }
+
+    /// Whispering in the recording mode.
+    private var whispering: Bool { mode == .train && whisper }
+    /// The microphone is needed: the aloud modes, and whispering.
+    private var micWanted: Bool { mode.aloud || whispering }
 
     private var faceLabel: String {
         if camera.faceOK { return "רואה את הפה" }
@@ -304,7 +320,7 @@ struct RecordView: View {
     @ViewBuilder private var prompt: some View {
         switch mode {
         case .train:
-            Text("תגיד בלי קול:")
+            Text(whispering ? "תלחש:" : "תגיד בלי קול:")
                 .font(.subheadline).foregroundStyle(.secondary)
             Text(sentence)
                 .font(.system(size: 30, weight: .bold))
@@ -325,6 +341,14 @@ struct RecordView: View {
                 Toggle("ברצף: הקשה בסוף כל משפט, והבא מיד מתחיל", isOn: $running)
                     .font(.callout)
                     .disabled(camera.recording)
+                Toggle("לחישה: להקליט גם את הקול", isOn: $whisper)
+                    .font(.callout)
+                    .disabled(camera.recording)
+                if whisper {
+                    Text("תלחש, בלי מיתרי קול, מול הטלפון כרגיל. הלחישה נשמרת עם ההקלטה, מוצפנת ורק בטלפון, אם שמעתי אותה בזמן שהפה שלך זז. היא נועדה לאימון מודל לחישה, שיקרא בהמשך יחד עם מודל השפתיים.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             }
             HStack {
                 Button("משפט אחר") { sentence = coach.prompt(test: false, skip: sentence) }
@@ -556,11 +580,14 @@ struct RecordView: View {
                 .font(.callout).foregroundStyle(.secondary)
         }
         if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary) }
+        if !heardLine.isEmpty {
+            Text(heardLine).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
     }
 
     private var canRecord: Bool {
         coach.canRecord && camera.state == .running && !(mode == .test && coach.model == nil && deepModel == nil && !coach.hasStock)
-            && !(mode.aloud && camera.mic != .on) && !reviewing && camera.faceOK
+            && !(micWanted && camera.mic != .on) && !reviewing && camera.faceOK
             && !(mode == .script && script.words.isEmpty)
     }
 
@@ -669,7 +696,7 @@ struct RecordView: View {
         clearReading()
         startedAt = Date()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        CrashWatch.shared.doing("מקליט (\(mode.rawValue))")
+        CrashWatch.shared.doing("מקליט (\(mode.rawValue)\(whispering ? ", בלחישה" : ""))")
         if mode.aloud {
             talk.drafts = []
             talk.script = mode == .script ? script : nil
@@ -726,12 +753,17 @@ struct RecordView: View {
     /// A clip that ended: saved with its sentence, or read (no text).
     private func keep(_ clip: Camera.Clip, text: String?) {
         let m = mode
-        coach.enqueue(clip, text: text) { outcome in
+        coach.enqueue(clip, text: text, whisper: whispering) { outcome in
             guard m == mode else { return }
             switch outcome {
-            case let .saved(entry):
+            case let .saved(entry, heard):
                 last = entry
-                message = "נשמרה (\(coach.trainEntries.count) הקלטות אימון)."
+                if let heard {
+                    message = heardNote(heard)
+                    heardLine = heard.measures.map(Self.heardNumbers) ?? ""
+                } else {
+                    message = "נשמרה (\(coach.trainEntries.count) הקלטות אימון)."
+                }
             case let .read(r, clip):
                 clearReading()
                 reading = r
@@ -748,6 +780,24 @@ struct RecordView: View {
 }
 
 extension RecordView {
+    /// What became of a whispered recording's sound, for the person.
+    func heardNote(_ h: Coach.Heard) -> String {
+        switch h.verdict {
+        case .whisper?: return "נשמרה עם הלחישה (\(coach.sounds.count) לחישות עם קול)."
+        case .quiet?: return "נשמרה בלי הקול: לא שמעתי לחישה. תלחש קצת חזק יותר, או במקום שקט יותר."
+        case .voiced?: return "נשמרה בלי הקול: שמעתי קול רגיל, שלך או של מישהו לידך. תלחש בלי מיתרי קול."
+        case .apart?: return "נשמרה בלי הקול: הצליל לא היה בזמן שהפה שלך זז. אולי מישהו אחר דיבר."
+        case nil: return "נשמרה בלי הקול: המיקרופון לא הקליט אותה."
+        }
+    }
+
+    /// What Hush measured, to compare recordings (and set its limits) without
+    /// the sound ever leaving the phone.
+    static func heardNumbers(_ m: Hush.Measures) -> String {
+        String(format: "לחישה %.0f dB מעל החדר · קול %ld%% · עם הפה %ld%% · תנועת שפתיים %.0f dB",
+               m.lift, Int((m.voiced * 100).rounded()), Int((m.withMouth * 100).rounded()), m.mouth)
+    }
+
     /// Why a clip was not saved, or not read, for the person.
     static func failure(_ error: Error, text: String?, reading: Bool = false) -> String {
         let what = text.map { "\"\($0)\": " } ?? ""

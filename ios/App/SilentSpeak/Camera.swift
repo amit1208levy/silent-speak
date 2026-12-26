@@ -6,17 +6,23 @@ import Vision
 
 /// The front camera, upright and not mirrored. Every frame is checked for a
 /// face (to show whether the mouth is in view); while recording, the frame
-/// in grey and its four face points are kept. In the aloud mode only, the
+/// in grey and its four face points are kept. In the aloud mode the
 /// microphone is on too: the speech is cut at its pauses into pieces of up to
 /// 20 s, and each piece's frames and sound are handed over as soon as it ends
-/// (and then dropped here), to be transcribed. Nothing leaves the phone and no
-/// video or sound is written anywhere.
+/// (and then dropped here), to be transcribed. With the whisper option of the
+/// recording mode, each recording comes with the sound under its frames.
+/// Nothing leaves the phone and no video or sound is written anywhere here.
 final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     struct Clip {
         let frames: [GrayImage]
         let points: [FacePoints?]
-        /// What was heard (16 kHz mono), in the aloud mode only.
+        /// What was heard (16 kHz mono), in the aloud mode and the whisper
+        /// option only.
         var audio: [Float] = []
+        /// Where that sound begins, after the first frame (s): the whisper
+        /// option's sound starts with the first frame unless the microphone
+        /// started late.
+        var soundOffset = 0.0
         var seconds: Double { Double(frames.count) / 25 }
     }
 
@@ -26,7 +32,7 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     @Published private(set) var state = State.idle
     @Published private(set) var faceFound = false
     @Published private(set) var recording = false
-    /// The microphone (the aloud mode): off, on, or not allowed.
+    /// The microphone (the aloud mode, the whisper option): off, on, or not allowed.
     enum Mic: Equatable { case off, on, denied }
     @Published private(set) var mic = Mic.off
     let audio = AudioTap()
@@ -149,7 +155,8 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         }
     }
 
-    /// Turns the microphone on (the aloud mode), asking for it the first time.
+    /// Turns the microphone on (the aloud mode, the whisper option), asking
+    /// for it the first time.
     func enableAudio() {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: addMic()
@@ -161,7 +168,8 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         }
     }
 
-    /// Turns the microphone off: it is used only in the aloud mode.
+    /// Turns the microphone off: it is used only in the aloud mode and the
+    /// whisper option.
     func disableAudio() {
         if mic == .denied { mic = .off }
         queue.async {
@@ -280,7 +288,10 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         DispatchQueue.main.async { onPiece(clip) }
     }
 
-    /// What was recorded so far, at 25 frames a second; it starts over from here.
+    /// What was recorded so far, at 25 frames a second, with the sound under
+    /// it when the microphone is on (the whisper option): from the first
+    /// frame's tick to the last one's end, as much as has come yet (the last
+    /// fraction of a second may still be on its way). It starts over from here.
     private func takeClip() -> Clip {
         let idx = Resample.indices(times: times)
         defer {
@@ -288,7 +299,16 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             points = []
             times = []
         }
-        return Clip(frames: idx.map { frames[$0] }, points: idx.map { points[$0] })
+        var clip = Clip(frames: idx.map { frames[$0] }, points: idx.map { points[$0] })
+        if micInput != nil, let start = times.first, let last = times.last {
+            audio.flush()
+            let heard = audio.sound(from: start, to: start + Double(idx.count) / 25)
+            clip.audio = heard.samples
+            clip.soundOffset = heard.offset
+            // The next recording's sound starts after this one's last frame.
+            audio.drop(before: last, levels: false)
+        }
+        return clip
     }
 
     /// Hands over the clip so far and goes on recording the next one at once.
@@ -305,9 +325,8 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     func stopRecording(_ done: @escaping (Clip) -> Void) {
         queue.async {
             self.isRecording = false
-            var clip = self.takeClip()
-            let heard = self.audio.end()
-            if self.micInput != nil { clip.audio = heard }
+            let clip = self.takeClip()
+            _ = self.audio.end()
             DispatchQueue.main.async {
                 self.recording = false
                 done(clip)
