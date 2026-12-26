@@ -49,7 +49,7 @@
 משהו maʃehu
 היי haj
 צריך ʦariχ
-כמו kemo
+כמו kmo
 אל al
 כך kaχ
 איך eχ
@@ -80,7 +80,7 @@
 עושה ose
 האם haim
 ואני vaani
-דבר dvar
+דבר davar
 שלו ʃelo
 עוד od
 כבר kvar
@@ -128,9 +128,9 @@
 חייב χajav
 שוב ʃuv
 חשבתי χaʃavti
-היית hajit
+היית hajita
 היום hajom
-שיש ʃajeʃ
+שיש ʃejeʃ
 מצטער miʦtaer
 מר mar
 צריכים ʦriχim
@@ -179,7 +179,7 @@
 תראה tire
 דברים dvarim
 מבין mevin
-טובה tovahe
+טובה tova
 בשביל biʃvil
 בזה baze
 דרך dereχ
@@ -211,7 +211,7 @@
 וזה veze
 לומר lomar
 כאילו keilu
-קשה kaʃa
+קשה kaʃe
 לכאן leχan
 הביתה habajta
 עליי alaj
@@ -232,7 +232,7 @@
 הזו hazo
 יפה jafe
 ראיתי raiti
-מנסה menasa
+מנסה menase
 כמובן kamuvan
 מותק motek
 מדבר medaber
@@ -244,7 +244,7 @@
 אך aχ
 אומרת omeret
 בואי boi
-לעולם lolam
+לעולם laolam
 ממני mimeni
 רוצים roʦim
 הלילה halajla
@@ -259,7 +259,7 @@
 תגיד tagid
 בית bajit
 אמרת amarta
-ואת veat
+ואת veet
 בי bi
 מעולם meolam
 מכאן mikan
@@ -289,7 +289,7 @@
 איתו ito
 מהר maher
 בזמן bazman
-נוכל noχel
+נוכל nuχal
 לגבי legabe
 נשמע niʃma
 עשית asita
@@ -305,7 +305,7 @@
 ללא lelo
 מחר maχar
 לספר lesaper
-גברת gveret
+גברת geveret
 לחזור laχazor
 בעיה beaja
 רע ra
@@ -324,7 +324,7 @@
 מאמין maamin
 בחור baχur
 בחייך beχajaχ
-במקום bamakom
+במקום bemakom
 גבר gever
 זוכר zoχer
 הולכת holeχet
@@ -379,7 +379,7 @@
 אחרת aχeret
 מגיע magia
 להגיע lehagia
-בה ba
+בה bah
 מבינה mevina
 ברור barur
 עצמך aʦmeχa
@@ -415,8 +415,8 @@
 חדש χadaʃ
 מושג musag
 בוקר boker
-שעות ʃaot
-לבית labajit
+שעות ʃeot
+לבית levet
 מזל mazal
 להביא lehavi
 בחוץ baχuʦ
@@ -440,7 +440,7 @@
 בלילה balajla
 תקשיב takʃiv
 אלו elu
-האחרון haaχarone
+האחרון haaχaron
 קשר keʃer
 באופן beofen
 ביום bejom
@@ -461,16 +461,16 @@
 ועכשיו veaχʃav
 מדוע madua
 קח kaχ
-יקרה jekara
+יקרה jikre
 סוג sug
 ממנו mimenu
-עליה alija
+עליה aleah
 העיר hair
 העניין hainjan
 הפעם hapaam
 החבר heχaver
 הבעיה habeaja
-האחרונה haaχaronahe
+האחרונה haaχarona
 שיהיה ʃejihje
 היחיד hajaχid
 האלו halu
@@ -550,7 +550,7 @@
 לוקח lokeaχ
 מכל mikol
 נראית niret
-פנים pnim
+פנים panim
 להשתמש lehiʃtameʃ
 קוראים korim
 חברה χevra
@@ -566,7 +566,7 @@
 מצאתי maʦati
 נגד neged
 לעבור laavor
-ליד lid
+ליד lejad
 שאין ʃeen
 החברה haχevra
 לקרוא likro
@@ -576,8 +576,8 @@
 עלייך alajχ
 חיי χaja
 פחות paχot
-באותו beotu
-מפה mapo
+באותו beoto
+מפה mipo
 הבנתי hevanti
 לנסות lenasot
 ביי be
@@ -585,7 +585,7 @@
 אבי avi
 נגמר nigmar
 שהייתי ʃehajiti
-בשם baʃem
+בשם beʃem
 הבוקר haboker
 יוצא joʦe
 מדברים medabrim
@@ -615,7 +615,7 @@
 מאשר meaʃer
 הגדול hagadol
 אותן otan
-חצי χeʦi
+חצי χaʦi
 בקרוב bekarov
 תגידי tagidi
 סיבה siba
@@ -700,7 +700,7 @@
 חדר χeder
 חסר χaser
 ורג verg
-כמוך kmoχ
+כמוך kamoχa
 ראשון riʃon
 אסור asur
 לקנות liknot
@@ -725,7 +725,7 @@
 בחורה baχura
 בנות banot
 עבר avar
-במה bama
+במה bema
 טעות taut
 משם miʃam
 הטלפון hatelefon
@@ -745,7 +745,7 @@
 להאמין lehaamin
 במקרה bemikre
 ידע jeda
-שבוע ʃavu
+שבוע ʃavua
 איתנו itanu
 נוסף nosaf
 חדשה χadaʃa
@@ -767,12 +767,12 @@
 שאלות ʃeelot
 לכי leχi
 דין din
-בצד baʦad
+בצד beʦad
 נעים naim
 כשאתה kʃeata
 באתי bati
 מפני mipne
-מבטיח mavtiχ
+מבטיח mavtiaχ
 קשור kaʃur
 כשהוא kʃehu
 כדור kadur
@@ -789,7 +789,7 @@
 לפה lepe
 המשטרה hamiʃtara
 במיוחד bimjuχad
-ימי jame
+ימי jeme
 שאוכל ʃeuχel
 קפטן kepten
 מעניין meanjen
@@ -881,7 +881,7 @@
 הללו halalu
 אמורה amura
 מול mul
-אליה elijaah
+אליה eleah
 אצל eʦel
 עשינו asinu
 הפנים hapnim
@@ -933,7 +933,7 @@
 הארץ haareʦ
 שאמרת ʃeamarta
 תביא tavi
-איתם etam
+איתם itam
 טלפון telefon
 נצטרך niʦtareχ
 ייתכן jitaχen
@@ -994,7 +994,7 @@
 לאף laf
 לאט leat
 צעיר ʦair
-ישנה jeʃena
+ישנה jeʃna
 עובדים ovdim
 אופן ofen
 צודקת ʦodeket
@@ -1017,7 +1017,7 @@
 מתוק matok
 עשו asu
 תמשיך tamʃiχ
-דוד david
+דוד dod
 תוכנית toχnit
 נשק neʃek
 מתאים matim
@@ -1045,7 +1045,7 @@
 עולה ole
 מעמד maamad
 עלול alul
-לפתוח liftoχ
+לפתוח liftoaχ
 הוד hod
 רצית raʦit
 לארוחת laaruχat
@@ -1058,7 +1058,7 @@
 לחיים laχajim
 החברים haχaverim
 מצאת maʦata
-שב ʃav
+שב ʃev
 מנסים menasim
 חמוד χamud
 היטב hetev
@@ -1129,7 +1129,7 @@
 מפחד mefaχed
 המוח hamoaχ
 גרם grem
-עובר ubar
+עובר over
 לכו leχu
 קיבל kibel
 נתתי natati
@@ -1157,7 +1157,7 @@
 ניק nik
 עוזב ozev
 תמונה tmuna
-בשנה beʃana
+בשנה baʃana
 אתקשר etkaʃer
 סיפר siper
 השנים haʃanim
@@ -1272,7 +1272,7 @@
 שינוי ʃinuj
 שומר ʃomer
 כלי kli
-שבע sva
+שבע ʃeva
 הופך hofeχ
 הבנות habanot
 מכירים makirim
@@ -1305,7 +1305,7 @@
 נזוז nazuz
 מציע maʦia
 רוצח roʦeaχ
-עשרה asare
+עשרה esre
 הדין hadin
 המידע hameda
 רי raj
@@ -1444,7 +1444,7 @@
 חוקי χuki
 מאות meot
 נוח noaχ
-מצאו maʦau
+מצאו maʦu
 ברוך baruχ
 רגיל ragil
 עזב azv
@@ -1467,7 +1467,7 @@
 קבל kabel
 אחראי aχraj
 מילים milim
-באותה beota
+באותה beotah
 המזל hamazal
 המפתח hamafteaχ
 תסתכלי tistakli
@@ -1679,7 +1679,7 @@
 שותה ʃote
 רגל regel
 יומיים jomajim
-שעברה ʃeavra
+שעברה ʃeavera
 לוותר levater
 לפנות lefanot
 נצא neʦe
@@ -1750,7 +1750,7 @@
 כשאת kʃeat
 מתגעגע mitgagea
 עברתי avarti
-מאמינים maaminima
+מאמינים maaminim
 מקבלת mekabelet
 ואן van
 הרגתי haragti
@@ -1785,7 +1785,7 @@
 ספרי sifri
 אדבר adaber
 צו ʦu
-הלכה halaχa
+הלכה halχa
 תרצי terʦi
 דיבר diber
 הומו homo
@@ -1869,7 +1869,7 @@
 בסכנה besakana
 הרגשה hargaʃa
 הגנה hagana
-לצד lʦad
+לצד laʦad
 הלבן halavan
 המנהל hamnahel
 ארוכה aruka
@@ -1901,11 +1901,11 @@
 מדהימה madhima
 כלשהי kolʃehi
 לאחור leaχor
-ובכל uvχol
+ובכל uveχol
 בהתחלה bahatχala
 מאושרת meuʃeret
 הדירה hadira
-ואף vap
+ואף veaf
 בנוסף benosaf
 בתיק batik
 שאל ʃaal
@@ -1931,7 +1931,7 @@
 לחיי leχaja
 דה da
 הישן hajaʃan
-נורה nora
+נורה nura
 בעיקר beikar
 שמשהו ʃemiʃehu
 דואג doeg
@@ -2052,7 +2052,7 @@
 האנק hank
 נותנת notenet
 בטלוויזיה batelevizja
-לסדר leseder
+לסדר lesader
 מבחינה mibχina
 לקפוץ likpoʦ
 תבין tavin
@@ -2104,7 +2104,7 @@
 בעצמו beaʦmo
 שתעשה ʃetaase
 קיוויתי kijviti
-ביד bid
+ביד bajad
 אליסון elison
 העבר heavar
 אנני anani
@@ -2149,7 +2149,7 @@
 איכשהו eχʃehu
 לשבור liʃbor
 השטן hasatan
-טבעי tavi
+טבעי tivi
 בניו banav
 השבט haʃevet
 משפחתי miʃpaχti
@@ -2203,7 +2203,7 @@
 מזכיר mazkir
 חיפוש χipuʃ
 אהב ahav
-שכר saχar
+שכר sχar
 פועל poel
 חזרת χazarta
 מהו mahu
@@ -2221,7 +2221,7 @@
 להסתובב lehistovv
 תעצור taaʦor
 נוספות nosafot
-האח haχ
+האח haaχ
 אפס efes
 נייר nejar
 גיל gil
@@ -2288,7 +2288,7 @@
 לברר levarer
 מזוין mezujan
 סתום satum
-רץ reʦ
+רץ raʦ
 מגן magen
 דוק dok
 אקבל akabel
@@ -2300,7 +2300,7 @@
 יחסי jaχase
 מלון malon
 ההודעה hahodaa
-חכמה χoχma
+חכמה χaχama
 להאשים lehaaʃim
 מישל miʃel
 החולצה haχulʦa
@@ -2354,7 +2354,7 @@
 הלכו halχu
 מעדיפה maadifa
 כדורים kadurim
-עזר ezer
+עזר azar
 תדע teda
 בדירה badira
 שרצית ʃeraʦita
@@ -2393,7 +2393,7 @@
 בסיס basis
 קלואי kloj
 הכביש hakviʃ
-לדעתך ledatχ
+לדעתך ledatχa
 תשתוק tiʃtok
 עצבני aʦbani
 היפה hajafe
@@ -2424,7 +2424,7 @@
 נפגע nifga
 בידיים bajadajim
 היקר hajakar
-עוברים obarim
+עוברים ovrim
 שימו simu
 השחור haʃaχor
 חשוד χaʃud
@@ -2566,7 +2566,7 @@
 רמי rami
 המשך hemʃeχ
 המיטה hamita
-אעזור eezor
+אעזור eazor
 מסוג misug
 יעשו jaasu
 הזהב hazahav
@@ -2616,7 +2616,7 @@
 לעניין lainjan
 עצם eʦem
 שכחת ʃaχaχta
-צעירים ʦeirima
+צעירים ʦeirim
 אנרגיה energija
 ישנו jeʃno
 לשוחח lesoχeaχ
@@ -2675,7 +2675,7 @@
 נשארת niʃeret
 ימצא jimʦa
 מסתדר mistader
-ירד jerad
+ירד jarad
 שד ʃad
 שראית ʃeraita
 שמאלה smola
@@ -2729,11 +2729,11 @@
 תבדוק tivdok
 ציפור ʦipor
 שמר ʃemer
-בזהירות bizehirut
+בזהירות bizhirut
 כול kol
 מותר mutar
 תסתכלו tistaklu
-במים bamajim
+במים bemajim
 סיקה sika
 המטען hamitan
 נולד nolad
@@ -2742,7 +2742,7 @@
 שומרים ʃomrim
 הסיכוי hasikuj
 גאון gaon
-רשימה raʃima
+רשימה reʃima
 הטעם hataam
 מכות makot
 התחילו hitχilva
@@ -2927,7 +2927,7 @@
 שחרר ʃaχarr
 ביער bajaar
 ביטוח bituaχ
-עמד mad
+עמד amad
 ונסון venson
 עדים edim
 טיילר tajler
@@ -2957,14 +2957,14 @@
 וזהו vezehu
 המבט hamabat
 קתרין katrin
-סרטים seratim
+סרטים sratim
 קני kani
 המזוין hamzujan
 גז gaz
 כנגד keneged
 ירוק jarok
 יציב jaʦiv
-האזור haezore
+האזור haezor
 טינה tina
 הירח hajareaχ
 שוקולד ʃokolad
@@ -3064,7 +3064,7 @@
 להזדיין lehizdajen
 נחשב neχeʃav
 יצליח jaʦliaχ
-הישנה hajʃena
+הישנה hajʃana
 לפחד lefaχad
 דבש dvaʃ
 יכלה jaχela
@@ -3086,8 +3086,8 @@
 מולד muled
 וי vi
 ממשיכים mamʃiχim
-מצדך miʦadχ
-הצלת haʦalat
+מצדך miʦidχa
+הצלת hiʦalta
 ולראות velirot
 פוחד poχed
 חלומות χalomot
@@ -3207,7 +3207,7 @@
 תרים tarim
 המכנסיים hamiχnasajim
 מדינה medina
-זכר zeχer
+זכר zaχar
 משאית masait
 התא hata
 תפס tafas
@@ -3234,7 +3234,7 @@
 פוגע pogea
 חשבו χaʃvu
 להודיע lehodia
-בשדה basade
+בשדה bisde
 נאה naa
 ליהנות lehanot
 עייפה ajefa
@@ -3395,7 +3395,7 @@
 ליז liz
 רומנטי romanti
 הנהר hanahar
-נשואים nsuim
+נשואים nesuim
 ספנסר spenser
 רביעי revii
 המשמעות hamaʃmaut
@@ -3538,7 +3538,7 @@
 הקודם hakodem
 פרנקי franki
 שמעתם ʃmatem
-צדקה ʦdaka
+צדקה ʦadka
 מתערב mitarev
 נפגש nifgaʃ
 נניח naniaχ
@@ -3697,7 +3697,7 @@
 תשתמש tiʃtameʃ
 לוחם loχem
 ביקשה bikʃa
-עמדה emda
+עמדה amda
 לכבות leχabot
 הקהל hakahal
 מעריכה maariχa
@@ -3726,7 +3726,7 @@
 טקס tekes
 ולעשות velaasot
 החלל heχalal
-ביקשת bikaʃt
+ביקשת bikaʃta
 חלל χalal
 בודק bodek
 במידה bamida
@@ -3834,7 +3834,7 @@
 תענוג taanug
 עוגיות ugijot
 נהגתי nahagti
-התחלת hitχalt
+התחלת hitχalta
 סיבות sibot
 ואנו veanu
 סכנה sakana
@@ -3866,7 +3866,7 @@
 האנרגיה haenergija
 כרגיל karagil
 שארית ʃeerit
-חודשיים χodʃajim
+חודשיים χavdʃajim
 טרייסי tresi
 לטובת letovat
 הכרחי heχreχi
@@ -3912,7 +3912,7 @@
 האמנתי heemanti
 רון ron
 שלחה ʃalχa
-בנה bnah
+בנה bana
 הזמנה hazmana
 קורים korim
 נהדרים nehdarim
@@ -3960,7 +3960,7 @@
 המפקח hamfakeaχ
 נאכל noχal
 ברשת bareʃet
-כתבה katava
+כתבה katva
 ידך jadχ
 מבקשים mevakʃim
 משמיעה maʃmia
@@ -3975,7 +3975,7 @@
 האשמה haaʃma
 המסמכים hamismaχim
 מאי maj
-בשורה besora
+בשורה baʃura
 מצפים mʦapim
 בשמחה besimχa
 מועצת moeʦet
@@ -4265,7 +4265,7 @@
 בכוחות beχoχot
 ליין lajn
 התחנה hataχana
-למהר lamaher
+למהר lemaher
 נקווה nekave
 נבדוק nivdok
 דרום darom
@@ -4443,7 +4443,7 @@
 נקבה nekeva
 ההדק hahedek
 באשמתי beaʃmati
-והן vhen
+והן vehen
 תקשורת tikʃoret
 תודיע todia
 בתך biteχ
@@ -4534,7 +4534,7 @@
 תעבור taavor
 תשב teʃv
 דיאנה dina
-תחזרו taχzru
+תחזרו taχzeru
 ארגון irgun
 כעס kaas
 ואיפה veefo
@@ -4876,7 +4876,7 @@
 הכנסת hakneset
 לחסוך laχasoχ
 בחוף baχof
-לאי laj
+לאי lai
 נמלט nimlat
 התקשרו hitkaʃru
 השכנים haʃχenim
@@ -5243,7 +5243,7 @@
 רפואית refuit
 תביט tabit
 שנגיע ʃenagia
-המשיכו hamʃiχu
+המשיכו himʃiχu
 שמצאת ʃemaʦata
 ראלף ralef
 עת et
@@ -5261,7 +5261,7 @@
 להסתכן lehistaken
 תזוזי tzuzi
 לרשום lirʃom
-מסעדה miseada
+מסעדה misada
 רגעים regaim
 מאליו meelav
 האופניים haofanajim
@@ -5437,7 +5437,7 @@
 נטלמן ntelman
 השותפה haʃutfa
 יספיק jaspik
-ולדבר uledaber
+ולדבר uldaber
 בעיית beajat
 חסינות χasinut
 גזר gezer
@@ -5554,7 +5554,7 @@
 הרגיל haragil
 שתגידי ʃetagidi
 מעמיד maamid
-באוטובוס beotobus
+באוטובוס baotobus
 הבטחה havtaχa
 תתנו titnu
 ורבותי verabotaj
@@ -5711,7 +5711,7 @@
 הגז hagaz
 מתיו metv
 לוגן logen
-בחזה baχaze
+בחזה beχaze
 ניצח niʦeaχ
 מתרחש mitraχeʃ
 הנשיאה hansia
@@ -5758,7 +5758,7 @@
 פתוחים ptuχim
 תנשום tinʃom
 מרחב merχav
-לתחנת ltaχanat
+לתחנת letaχanat
 יריתי jaritj
 מיי maj
 להתחבא lehitχabe
@@ -5777,7 +5777,7 @@
 מהחדר mehaχeder
 פושעים poʃim
 אס es
-תמהר timaher
+תמהר tmaher
 לבניין labinjan
 ביצה beʦa
 מליסה melisa
@@ -6008,7 +6008,7 @@
 הטכנולוגיה hateχnologja
 אקדחים ekdaχim
 הקודש hakodeʃ
-מתחתנת mitaχatenet
+מתחתנת mitχatenet
 מחשבים maχʃvim
 בתנועה bitnua
 נמצאו nimʦu
@@ -6064,7 +6064,7 @@
 יועץ joeʦ
 הדודה hadoda
 במחלקה bamaχlaka
-ממהר mmaher
+ממהר memaher
 מתח metaχ
 ישירה jeʃira
 תירו tiru
@@ -6296,7 +6296,7 @@
 מזכירה mazkira
 תיבת tevat
 מזהיר mazhir
-נמצאות nimʦot
+נמצאות nimʦaot
 יצירת jeʦirat
 הדרכים hadraχim
 באשר baʃer
@@ -6594,7 +6594,7 @@
 מאותם meotam
 סלואן saluan
 החווה haχava
-לחודש leχodeʃ
+לחודש laχodeʃ
 תוציאי toʦii
 פריז pariz
 דקסטר dekster
@@ -6695,7 +6695,7 @@
 מתנהגים mitnahagim
 בלהיות belihjot
 מטבעות matbot
-תלמידים talmidima
+תלמידים talmidim
 הקרובה hakrovahe
 במושב bamoʃav
 במוקדם bemukdam
@@ -6713,7 +6713,7 @@
 עשירה aʃira
 שיכולה ʃejχola
 שף ʃef
-שנאתי sinati
+שנאתי saneti
 חומרי χomri
 ומישהו umiʃehu
 לשניים liʃnajim
@@ -6874,7 +6874,7 @@
 הדרומי haderomi
 גילינו gilinu
 להתוודות lehitvadot
-אשתה eʃta
+אשתה eʃte
 להשקיע lehaʃkia
 מראים marim
 עיני enaj
@@ -7319,7 +7319,7 @@
 קמפבל kampbel
 פקד pakad
 יכאב jikaev
-תפחד tifχad
+תפחד tifχed
 לבטח levetaχ
 וככה veχaχa
 חוב χov
@@ -7343,12 +7343,12 @@
 מארשל marʃl
 החלב heχalav
 חתימה χatima
-במו bemu
+במו bemo
 לשינוי leʃinuj
 הבקשה habakaʃa
 ברורים brurim
 הגבעה hagiva
-ענית anit
+ענית anita
 סרטי sarate
 האהובים haahuvim
 מוחי moχi
@@ -7455,7 +7455,7 @@
 שאינם ʃeenam
 בוץ buʦ
 העיקר haikar
-תפוחי tapuχi
+תפוחי tapuχe
 ילי jali
 למעצר lemaaʦar
 הסרטן hasartan
@@ -7472,7 +7472,7 @@
 משל maʃal
 תיאוריה teorja
 מסך masaχ
-הכנות haχanot
+הכנות haχanut
 תומפסון tompson
 ממלא memale
 מודעים mudaim
@@ -7639,7 +7639,7 @@
 במשרה bemisra
 החתימה haχatima
 ולבסוף ulevasof
-בסיבוב besibuv
+בסיבוב basibuv
 הדופק hadofek
 להתקבל lehitkabel
 קיצוני kiʦoni
@@ -7671,7 +7671,7 @@
 לצעוד liʦod
 נעשית naaset
 למדנו lamadnu
-שילמת ʃilamt
+שילמת ʃilamta
 הממלכה hamemlaχa
 ביקום bajkum
 זוכים zoχim
@@ -7971,7 +7971,7 @@
 רשומות reʃumot
 מתקשרים mitkaʃrim
 במנוחה bimnuχa
-משאלה miʃala
+משאלה miʃeala
 מפתה mfate
 לעניינים lainjanim
 ולתמיד ultamid
@@ -8086,7 +8086,7 @@
 נכס neχes
 הפתרון hapitron
 זכית zaχita
-מסדר misdar
+מסדר mesader
 אאבד aabed
 עמך ameχ
 קרלטון krlton
@@ -8108,7 +8108,7 @@
 היכונו hikonu
 האחיין haaχjan
 מתלוצץ mitloʦeʦ
-גדלה gadela
+גדלה gadla
 היהלומים hajahalomim
 קנת kanet
 ולחזור velaχazor
@@ -8470,7 +8470,7 @@
 ממשרד mimisrad
 קירות kirot
 הסכימה hiskima
-טבח tavaχ
+טבח tabaχ
 צילומים ʦilumim
 מצלם meʦalem
 נבחרת nivχeret
@@ -8637,7 +8637,7 @@
 חגורת χagoret
 נועדו noadu
 ראויים reujim
-שגר ʃagar
+שגר ʃegar
 החומה haχoma
 קורטני kortani
 מתיחה metiχa
@@ -9065,7 +9065,7 @@
 טאו tau
 אסתדר estader
 שטן satan
-הכירו hakiru
+הכירו hikiru
 סטודנטים studentim
 ונאס vanas
 התאבד hitabed
@@ -9171,7 +9171,7 @@
 פריט prit
 הקרן hakeren
 נודה node
-השליח haʃaliχ
+השליח haʃaliaχ
 בנדר bander
 שייתכן ʃejitaχen
 מאותה meota
@@ -9544,7 +9544,7 @@
 להפסקה lehafsaka
 משפחתה miʃpaχtah
 לכלבים liklavim
-מהחברה mehaχevra
+מהחברה mehaχavra
 נוטים notim
 לחבב lχabev
 טוראי turaj
@@ -9717,7 +9717,7 @@
 תאט teat
 וברור uvarur
 רציניות reʦinijut
-ירדתי jaradtj
+ירדתי jaradti
 כלבות kalavot
 מאדאם madam
 דאגות deagot
@@ -10139,6 +10139,7 @@
 דינו dino
 הראתה hirata
 שריטה srita
+הד hed
 הסחת hasaχat
 החיבור haχibur
 שוות ʃavot
@@ -10148,7 +10149,7 @@
 אביר abir
 ות ut
 מסמך mismaχ
-לכול lχul
+לכול lakol
 משמורת miʃmoret
 ביומן bajoman
 מגעילה magila
@@ -10664,7 +10665,7 @@
 אווו uvuvu
 מסריחה masriχa
 לחרא laχara
-עגבניות agvanijota
+עגבניות agvanijot
 חיסול χisul
 היקרים hajkarim
 הטיפשי hatipʃi
@@ -11035,7 +11036,7 @@
 זעזוע zaazua
 האימא haima
 דאלאס dalas
-תקפוץ tikpovuʦ
+תקפוץ tikpoʦ
 יעצרו jeaʦru
 ציבורית ʦiburit
 פתאומי pitomi
@@ -11112,7 +11113,7 @@
 ירוקה jeruka
 התמוטטות hitmottut
 שהעבודה ʃehaavoda
-מרץ mereʦ
+מרץ merʦ
 לקומה lkoma
 לחש laχaʃ
 ולאכול veleeχol
@@ -11913,7 +11914,7 @@
 בדצמבר bedeʦember
 סידור sidur
 שטיפת ʃtifat
-נועל noal
+נועל noel
 ההעברה hahaavara
 לסביות lasbijot
 ושהיא veʃehi
@@ -12004,7 +12005,7 @@
 קצוות kʦavot
 שתכיר ʃetakir
 הפעיל hapail
-טואלט toalt
+טואלט tuelt
 המשוגעים hamʃugaim
 שמנים ʃmanim
 שבהן ʃebahen
@@ -12089,7 +12090,7 @@
 כישורי kiʃure
 סינתיה sintija
 השרת haʃarat
-צלול ʦalovul
+צלול ʦalul
 הצרפתית haʦarfatit
 התפתחות hitpatχut
 דקס deks
@@ -12482,7 +12483,7 @@
 מהרו maharu
 ברוסיה berusja
 אגש agaʃ
-נולדו noldu
+נולדו noledu
 ארמסטרונג armstrong
 הזיות hazajot
 התנהגתי hitnahagti
@@ -12506,7 +12507,7 @@
 הרוגים harugim
 המועמד hamuamad
 סושי suʃi
-תרוץ taruʦ
+תרוץ teruʦ
 השכנה haʃχena
 הולדתו huladto
 כוונות kavanot
@@ -12790,7 +12791,7 @@
 אשתדל eʃtadel
 נברר nbarr
 קזינו kazino
-וקר vkar
+וקר vekar
 יחפשו jeχapsu
 המשפטית hamiʃpatit
 ביפן bejapan
@@ -12824,7 +12825,7 @@
 השעשועים haʃaaʃuim
 טפשי tapʃi
 בלונדיני blondini
-לדרום ladrom
+לדרום lidrom
 תולעים tolaim
 פעילים peilim
 חתונות χatunot
@@ -14378,7 +14379,7 @@
 מותך moteχ
 סרטנים sartanim
 שרפו srfu
-הצעיף haʦif
+הצעיף haʦaif
 מון mon
 להנמיך lehanmiχ
 זבוב zvuv
@@ -14440,7 +14441,7 @@
 כלוב kluv
 ואדם veadam
 התכניות hatoχnijot
-בסכין besakin
+בסכין basakin
 סיכמנו sikamnu
 שהרופא ʃeharofe
 היכרות hekerut
@@ -15169,7 +15170,7 @@
 מחצי meχaʦi
 יבחר jivχar
 זכרתי zaχarti
-כשרק keʃerak
+כשרק kʃerak
 תתנהגי titnahagi
 הס has
 החתך haχateχ
@@ -15645,7 +15646,7 @@
 התנצלותי hitnaʦluti
 שתלכו ʃetelχu
 הרעלים haralim
-הבטיחו havtiχu
+הבטיחו hivtiχu
 ביצי beʦi
 סבורה svura
 מוצף muʦaf
@@ -15959,7 +15960,7 @@
 התיאור hateur
 להזיע lehazia
 הבורג haburg
-בענן baanan
+בענן beanan
 מגזימה magzima
 קיצוניים kiʦonijim
 שהכנתי ʃeheχanti
@@ -16640,7 +16641,7 @@
 ולעבוד velaavod
 מוצפן muʦpan
 נובע novea
-במספרים bemisparim
+במספרים bamisparim
 חרום χerum
 ושלם veʃalem
 היותו hejotu
@@ -17351,7 +17352,7 @@
 העמיד heemid
 שנמצאו ʃenimʦu
 ממבט mimebat
-לעשר leser
+לעשר leeser
 להערים lehaarim
 הופקינס hopkins
 בבירה babira
@@ -18646,7 +18647,7 @@
 מהשמים mehaʃamajim
 אופנתי ofnati
 המרושע hamruʃa
-ורבע vreva
+ורבע vareva
 נווד nod
 להתיר lehatir
 ההן hahen
@@ -18736,7 +18737,7 @@
 מהתקופה mehatekufa
 מהתכנית mehatoχnit
 הרגשתך hirgaʃtiχ
-למכונה lamχona
+למכונה lameχona
 פוארו foaru
 יהא jehe
 רגלו raglo
@@ -19014,7 +19015,7 @@
 לסוס lsus
 לפעום lifom
 שערים ʃearim
-בריח briaχ
+בריח bereaχ
 במכולת bamkolet
 השבה haʃava
 הטור hatur
@@ -20750,7 +20751,7 @@
 ייה ja
 נהרות nharot
 הצלילה haʦlila
-ומעט umat
+ומעט umeat
 הפדרציה hafederaʦja
 הבטוחה habetuχa
 תגעו tigu
@@ -21678,7 +21679,7 @@
 יאלץ jaaleʦ
 וחוזר veχozer
 איוואן ivan
-בראשון bariʃon
+בראשון beriʃon
 גרסת girsat
 האמצע haemʦa
 האווטר haoter
@@ -22277,7 +22278,7 @@
 מסד masad
 הצביעה haʦbia
 אתפלל etpalel
-תחלים taχalim
+תחלים taχlim
 העיקריים haikarijim
 לליל lelil
 ההחלמה hahaχlama
@@ -22314,7 +22315,7 @@
 הלטינית halatinit
 סיכום sikum
 שהמסיבה ʃehamsiba
-התאמנו hitamnu
+התאמנו hitamanu
 דרייב drajv
 שנפגע ʃenifga
 בפגישות bifgiʃot
@@ -22327,7 +22328,7 @@
 והופך vehofeχ
 כעסת kaasta
 עדוי eduj
-אטריות itrijot
+אטריות atrijot
 מרידית mridit
 יעקוב jaakov
 מתנקשים mitnakʃim
@@ -22518,7 +22519,7 @@
 ערוצים aruʦim
 התחממות hitχammut
 התנצל hitnaʦel
-ותספר utesaper
+ותספר utsaper
 חקלאי χaklai
 תעמולה taamula
 סארי sari
@@ -23096,7 +23097,7 @@
 מדענית madanit
 לטבח latavaχ
 שתגיעו ʃetagiu
-לשמונה liʃmone
+לשמונה liʃmona
 והעיר vehair
 תלו telu
 הפרשה haparaʃa
@@ -23335,7 +23336,7 @@
 מגברים migvarim
 פנלופי penlofi
 הבסיסית habsisit
-השקיות haskajot
+השקיות hasakajot
 וויליס vilis
 הכיבוש hakibuʃ
 מתחילת mitχilat
@@ -23595,7 +23596,7 @@
 הסודיים hasodijim
 יעוף jauf
 הובלה hovala
-ושקט veʃeket
+ושקט veʃaket
 הגשה hagaʃa
 בריבוע beribua
 זמנם zmanam
@@ -23989,7 +23990,7 @@
 המגש hamagaʃ
 חורקים χorkim
 לזהב lezahav
-ועשרים vaesrim
+ועשרים veesrim
 היכו hiχu
 תעשן teaʃen
 משמשת meʃameʃet
@@ -24376,7 +24377,7 @@
 מחקתי maχakti
 שבזבזתי ʃebizbazti
 הקלאסי haklasi
-נחלק nχalak
+נחלק neχalek
 מאלץ malʦ
 רכישה reχiʃa
 צוק ʦuk
@@ -25796,7 +25797,7 @@
 ולעניין ulainjan
 הדמיה hadmaja
 יניקה jenika
-להשקות lhaʃakot
+להשקות lehaʃkot
 לריי lere
 מילו milo
 גווין gvin
@@ -26152,7 +26153,7 @@
 זימן ziman
 ונסיים unsajem
 שקיבלה ʃekibla
-נגר nagar
+נגר negar
 ניחושים niχuʃim
 הזמני hazmani
 לנתב lanatv
@@ -29585,7 +29586,7 @@
 התבדחתי hitbadaχti
 לנשור linʃor
 להפשיט lehafʃit
-אנעל enl
+אנעל enal
 יעיף jaif
 שהדוד ʃehadod
 סטרייטים strajtim
@@ -29811,7 +29812,7 @@
 שיירו ʃeru
 הנפח hanefaχ
 אשתגע eʃtagea
-ביוון bjavan
+ביוון bejavan
 חטטן χattan
 וציוד veʦijud
 מהחווה mehaχava
@@ -32082,7 +32083,7 @@
 והשארת vehiʃarta
 יצרני jaʦrani
 לדרישות lidriʃot
-הצפה haʦapa
+הצפה haʦafa
 תארזו torzu
 תבורכי tvorχi
 יחזקאל jeχezkel
@@ -33126,7 +33127,7 @@
 סוחבת soχevet
 המתקדם hamitkadem
 מהנהר mehanahar
-ובעיקר uvikar
+ובעיקר uveikar
 מוגדרת mugderet
 למשקאות lemaʃkaot
 איקרוס ikros
@@ -33802,7 +33803,7 @@
 מטס mats
 אקווריום akvarjom
 בנמצא benimʦa
-ותבקש utevakeʃ
+ותבקש utvakeʃ
 הפרועים hapruim
 השליחויות haʃliχujot
 גלולת glolat
@@ -34414,7 +34415,7 @@
 הגעתו higatu
 אקר aker
 כהוכחה kehoχaχa
-קפאתי kafati
+קפאתי kapati
 כשתסיימו kʃetsajmu
 ומשרד umisrad
 תפטרי tipatrj
@@ -36304,7 +36305,7 @@
 התגרשה hitgarʃa
 שחיפש ʃeχipes
 לסגוד lisgod
-סלרי selari
+סלרי saleri
 התשוקות hateʃukot
 ופני ufanaj
 שותפתי ʃutafti
@@ -36728,7 +36729,7 @@
 סוערות soarot
 צמיגי ʦmige
 לטוד ltod
-שמחליט ʃemaχlit
+שמחליט ʃemaχalit
 העליזה haaliza
 הנחושת hanχoʃet
 לחוד leχud
@@ -37643,7 +37644,7 @@
 השמוקים haʃmukim
 אלגברה algbra
 נחתום naχtom
-לרעש laraaʃ
+לרעש lraaʃ
 השתמשתם hiʃtamaʃtem
 כמגן kemagen
 ברניס bernis
@@ -38261,7 +38262,7 @@
 בוגדנית bogdanit
 המוזה hamoza
 שפיט ʃapit
-מחאו mχau
+מחאו maχau
 לייב lev
 היכרתי hikarti
 וצפה veʦafa
@@ -38470,7 +38471,7 @@
 הדילמה hadilema
 באשמתנו beaʃmatenu
 שנעלמתי ʃeneelamti
-וחוזרים veχozrim
+וחוזרים veχozerim
 אנונימיות anonimijut
 הדביקה hadbika
 הפיטורים hapiturim
@@ -42137,7 +42138,7 @@
 חנפן χanpan
 סנילי snili
 הכבדה hakveda
-וסלט vsalet
+וסלט veselat
 מדגסקר madgsker
 החודשיים haχodʃajim
 שאוליבר ʃaoliver
@@ -44177,7 +44178,7 @@
 שיתחשק ʃejitχaʃek
 ובחוץ uvaχuʦ
 שיילו ʃelo
-הסירופ hasiruf
+הסירופ hasirop
 מהטנדר mehatander
 בתוצאה batoʦaa
 עדותה edutah
@@ -48609,28 +48610,98 @@
 שבירים ʃvirim
 שטניים stanijim
 אינסטלטור insteletor
+אפינו afinu
+אתרחץ etraχeʦ
+באונייה baonija
+בגליל bagalil
 בהייטק behajtek
+בולם bolem
 בחיפה beχefa
+במילואים bemiluim
 בצנרת baʦaneret
+בשלות bʃelot
+הגבינות hagvinot
 הדדליין hadedlajn
+הדלקנו hidlaknu
 הוויפי havipi
 החנייתי haχnajati
 המדיח hamadiaχ
+המוליכה hamoliχa
+המזלגות hamazlegot
 המלפפונים hamlffonim
 הנקיות hankijot
 העציצים haaʦiʦim
 השואב haʃoev
+התבטל hitbatel
+התייקר hitjaker
 התעכבה hitakva
+ובידה uvijadah
+ובערב uvaerev
+והארנק vehaarnak
+והחזירו veheχziru
+והלבנים vehalvanim
+והסכינים vehasakinim
+והעמלות vehaamalot
+והפלגנו vehiflagnu
+והשמיים vehaʃamajim
+וכיביתי veχibiti
+ולהדליק ulehadlik
+ומאתיים umatajim
+ומטרייה umitrija
+ומרפסת umirpeset
+ונבקש unvakeʃ
+ונספיק venaspik
+ונתחמם venitχamem
+וסבון vesabon
+ועגבנייה veagvanija
+ועיתון veiton
+וצחצחתי veʦiχʦaχti
+וצלולים uʦlulim
+וצעיף uʦif
+וקם vekam
+וקציצות ukʦiʦot
+ושואלת veʃoelet
+ושכחנו veʃaχaχnu
+ושנאתי vesineti
+ושנמשיך veʃenamʃiχ
+ושרנו veʃarnu
+ותגיש vetagiʃ
+ותישן vetiʃen
+ותנוח vetanuaχ
+ותפנה vetifne
+ותשחקו vetisaχaku
 זולגים zolgim
+יירדו jeredu
+יכאבו jikaavu
 לאגוזים laagozim
+להתכסות lehitkasot
+לנחל lanaχal
+לסוודר lasvader
+לפיזיותרפיה lefizjoterapja
+לפניצילין lifniʦilin
 מהאימון mehaimun
 מהגלים mehagalim
 מהמדיח mehamediaχ
+מהסיכומים mehasikumim
+מהריצה mehariʦa
 מהתוצאה mehatoʦaa
+מחמישים meχamiʃim
 מנוקב menukav
+נבשל nevaʃel
+נמדוד nimdod
+נשרוט nisrot
 נתפשר nitpaʃer
+עדשים adaʃim
 פחמים pχamim
 צחצחתי ʦiχʦaχti
+קרטונים kartonim
+שדחוף ʃedaχuf
+שיבחה ʃibχa
+שמאבד ʃemabed
+שנחתי ʃenaχti
+שעצוב ʃeaʦuv
+שקלים ʃkalim
+ששובר ʃeʃover
 תלביש talbiʃ
 תעטוף taatof
 תקפל tekapel
