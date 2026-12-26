@@ -58,10 +58,10 @@ the lips alone; they speak aloud, and a mouth without a voice moves otherwise,
 so expect more.
 
 The lip encoder runs in Core ML on the CPU too: about a second for a sentence,
-the numbers PyTorch gives (`EnglishTests`, on a Mac), and nothing for iOS to
-prepare. Allowed every chip, it was prepared for the phone's after each update,
-at the same time as the transcriber (minutes), and what those chips made of it
-was never checked.
+the numbers PyTorch gives (`EnglishTests`, on a Mac), less than 400 MB with the
+English reader beside it, and nothing for iOS to prepare. Allowed every chip,
+it was prepared for the phone's after each update, at the same time as the
+transcriber (minutes), and what those chips made of it was never checked.
 
 Mouth crops for a computer: each new recording also keeps its mouth crops
 (`App/SilentSpeak/Mouths.swift`: 96x96 grey per frame, zlib, encrypted in the

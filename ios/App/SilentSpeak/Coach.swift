@@ -278,9 +278,9 @@ final class Coach: ObservableObject {
         if encoderTask == nil {
             CrashWatch.shared.doing("טוען את מודל הקריאה (פנוי \(Self.freeMB) MB)")
             encoderTask = Task.detached(priority: .userInitiated) {
-                // After an update iOS prepares the transcriber, for minutes,
-                // and that takes memory too.
-                _ = await Self.waitForMemory(mb: 1000, seconds: 300)
+                // It takes 360 MB with ten seconds of lips. After an update
+                // iOS prepares the transcriber, for minutes, in memory too.
+                _ = await Self.waitForMemory(mb: 700, seconds: 300)
                 let e = try Encoder()
                 CrashWatch.shared.doing("מודל הקריאה נטען")
                 return e
@@ -639,7 +639,7 @@ final class Coach: ObservableObject {
             stockState = .loading
             CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית (פנוי \(Self.freeMB) MB)")
             stockTask = Task.detached(priority: .userInitiated) {
-                _ = await Self.waitForMemory(mb: 600, seconds: 300)
+                _ = await Self.waitForMemory(mb: 300, seconds: 300)
                 return try StockModel()
             }
         }

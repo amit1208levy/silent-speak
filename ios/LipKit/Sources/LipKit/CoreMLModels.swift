@@ -8,11 +8,11 @@ import Foundation
 // not in the app, so that a Mac can try them as the app runs them
 // (EnglishTests).
 //
-// Both on the processor. What they give there is what PyTorch gives, and a
-// sentence takes about a second. Allowed every chip, iOS first prepares the
-// encoder for the phone's, again after each update and beside the transcriber,
-// which takes minutes, while whoever wants to read is waiting; and the model
-// has numbers whose squares do not fit in the 16 bits those chips count in.
+// Both on the processor. What they give there is what PyTorch gives, a
+// sentence takes about a second, and the two hold less than 400 MB. Allowed
+// every chip, iOS first prepares the encoder for the phone's, again after each
+// update and beside the transcriber, which takes minutes, while whoever wants
+// to read is waiting; and what those chips make of it was never checked.
 
 /// The visual encoder: mouth crops in, 768 numbers per frame out.
 public final class LipEncoder: @unchecked Sendable {
