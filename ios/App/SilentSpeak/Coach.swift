@@ -135,6 +135,8 @@ final class Coach: ObservableObject {
     }
     /// Recordings whose mouth crops are kept, and their size.
     @Published private(set) var mouths: (count: Int, bytes: Int64) = (0, 0)
+    /// Whispered recordings whose sound is kept (Sounds), and its size.
+    @Published private(set) var sounds: (count: Int, bytes: Int64) = (0, 0)
     /// How many recordings the export being made has gone through.
     @Published private(set) var exported = 0
 
@@ -339,7 +341,8 @@ final class Coach: ObservableObject {
 
     /// The outcome of one queued clip.
     enum Outcome {
-        case saved(Entry)
+        /// With what was heard, when it was whispered.
+        case saved(Entry, Heard?)
         case read(Reading?, Tested?)
         case failed(String?, Error)
     }
@@ -371,13 +374,28 @@ final class Coach: ObservableObject {
         processing = .invalid
     }
 
+    /// What was heard in a whispered recording (Hush); no measures when the
+    /// microphone gave too little sound.
+    struct Heard: Equatable {
+        let measures: Hush.Measures?
+        var verdict: Hush.Verdict? { measures.map(Hush.verdict) }
+        /// The sound was kept with the recording.
+        var kept: Bool { verdict == .whisper }
+    }
+
     /// Queues a clip: it is cropped at once (which frees the camera frames),
     /// then encoded in order; with text it is saved, without it only read.
-    func enqueue(_ clip: Camera.Clip, text: String?, done: @escaping @MainActor (Outcome) -> Void) {
+    /// A whispered one (`whisper`) keeps its mouth crops, and its sound too
+    /// when Hush heard the person's whisper in it.
+    func enqueue(_ clip: Camera.Clip, text: String?, whisper: Bool = false,
+                 done: @escaping @MainActor (Outcome) -> Void) {
         pending += 1
         if let text { queued[text, default: 0] += 1 }
         let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
-        let keep = text != nil && keepMouths
+        let whisper = whisper && text != nil
+        let keep = text != nil && (keepMouths || whisper)
+        // Not the clip itself: its frames are let go of once cropped.
+        let sound = whisper ? clip.audio : [], offset = clip.soundOffset
         let previous = tail
         tail = Task { @MainActor in
             await previous?.value
@@ -398,7 +416,9 @@ final class Coach: ObservableObject {
                 }
                 if let text {
                     let mouth = keep ? await Coach.packed(c) : nil
-                    done(.saved(try self.add(text: text, features: f, mouth: mouth)))
+                    let heard = whisper ? await Coach.hear(sound, offset: offset, crops: c) : nil
+                    let packed = heard.flatMap { h in h.kept ? Coach.packedSound(sound, offset: offset, heard: h) : nil }
+                    done(.saved(try self.add(text: text, features: f, mouth: mouth, sound: packed), heard))
                 } else {
                     var r = self.read(f)
                     if let s = await self.stockRead(f) {
@@ -485,13 +505,27 @@ final class Coach: ObservableObject {
         await Task.detached(priority: .utility) { try? Mouths.pack(crops) }.value
     }
 
+    /// What Hush makes of a whispered recording's sound, off the main thread.
+    nonisolated static func hear(_ sound: [Float], offset: Double, crops: [[UInt8]]) async -> Heard {
+        await Task.detached(priority: .userInitiated) {
+            Heard(measures: Hush.measure(sound: sound, offset: offset, crops: crops))
+        }.value
+    }
+
+    /// The sound packed for the vault (Sounds), with what was measured and the
+    /// microphone; nil if it cannot be (the recording is saved without it).
+    static func packedSound(_ sound: [Float], offset: Double, heard: Heard) -> Data? {
+        guard let m = heard.measures else { return nil }
+        return try? Sounds.pack(sound, info: Sounds.Info(offset: offset, measures: m, mic: Sounds.micNow()))
+    }
+
     /// Saves a recording (with its mouth crops, when given). Nothing slow is
     /// done here: the next sentence may already be being recorded.
     @discardableResult
-    func add(text: String, features: Features, mouth: Data? = nil) throws -> Entry {
+    func add(text: String, features: Features, mouth: Data? = nil, sound: Data? = nil) throws -> Entry {
         let r = Recording(text: text, features: features)
         let entry = Entry(id: r.id, text: r.text, date: r.date, frames: features.frames)
-        try save(entry, rec: try r.toData(), mouth: mouth)
+        try save(entry, rec: try r.toData(), mouth: mouth, sound: sound)
         refreshWordsSoon()
         if r.isTest { rescoreAll() }
         return entry
@@ -500,10 +534,11 @@ final class Coach: ObservableObject {
     /// Writes a new recording and its place in the index: all of it or none.
     /// A full phone would else leave out the crops, which are the most of it,
     /// and nobody would know.
-    private func save(_ entry: Entry, rec: Data?, mouth: Data?) throws {
+    private func save(_ entry: Entry, rec: Data?, mouth: Data?, sound: Data? = nil) throws {
         guard let vault else { throw Failure.noEncoder }
         do {
             if let mouth { try vault.write(mouth, as: "\(entry.id).mouth") }
+            if let sound { try vault.write(sound, as: "\(entry.id).sound") }
             if let rec { try vault.write(rec, as: "\(entry.id).rec") }
             entries.append(entry)
             try saveIndex()
@@ -511,9 +546,11 @@ final class Coach: ObservableObject {
             entries.removeAll { $0.id == entry.id }
             try? vault.delete("\(entry.id).rec")
             try? vault.delete("\(entry.id).mouth")
+            try? vault.delete("\(entry.id).sound")
             throw error
         }
         if let mouth { mouths = (mouths.count + 1, mouths.bytes + Int64(mouth.count)) }
+        if let sound { sounds = (sounds.count + 1, sounds.bytes + Int64(sound.count)) }
     }
 
     /// What was learned from a clip of the test mode.
@@ -721,6 +758,7 @@ final class Coach: ObservableObject {
     func delete(_ entry: Entry) {
         try? vault?.delete("\(entry.id).rec")
         try? vault?.delete("\(entry.id).mouth")
+        try? vault?.delete("\(entry.id).sound")
         refreshMouths()
         entries.removeAll { $0.id == entry.id }
         try? saveIndex()
@@ -750,6 +788,7 @@ final class Coach: ObservableObject {
         for e in old {
             try? vault?.delete("\(e.id).rec")
             try? vault?.delete("\(e.id).mouth")
+            try? vault?.delete("\(e.id).sound")
         }
         refreshMouths()
         let ids = Set(old.map(\.id))
@@ -778,7 +817,11 @@ final class Coach: ObservableObject {
 
     // MARK: mouth crops
 
-    func refreshMouths() { mouths = vault?.usage(suffix: ".mouth") ?? (0, 0) }
+    /// The kept mouth crops and sounds, counted again.
+    func refreshMouths() {
+        mouths = vault?.usage(suffix: ".mouth") ?? (0, 0)
+        sounds = vault?.usage(suffix: ".sound") ?? (0, 0)
+    }
 
     /// Every recording's mouth crops, to share (see Mouths.export).
     func exportMouths() async throws -> Mouths.Exported {
@@ -798,6 +841,13 @@ final class Coach: ObservableObject {
     /// Deletes the kept mouth crops; the recordings themselves stay.
     func deleteMouths() {
         for n in vault?.names(suffix: ".mouth") ?? [] { try? vault?.delete(n) }
+        refreshMouths()
+    }
+
+    /// Deletes the kept sounds of the whispered recordings; the recordings
+    /// themselves, and their mouth crops, stay.
+    func deleteSounds() {
+        for n in vault?.names(suffix: ".sound") ?? [] { try? vault?.delete(n) }
         refreshMouths()
     }
 

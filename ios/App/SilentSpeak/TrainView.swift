@@ -12,6 +12,7 @@ struct TrainView: View {
     @State private var confirmOld = false
     @State private var fromScratch = false
     @State private var confirmMouths = false
+    @State private var confirmSounds = false
     @State private var exporting = false
     @State private var exported: ExportedFiles?
     @State private var exportNote: String?
@@ -159,10 +160,15 @@ struct TrainView: View {
                 if coach.mouths.count > 0 {
                     Button("מחק את תמונות הפה (ההקלטות נשארות)", role: .destructive) { confirmMouths = true }
                 }
+                if coach.sounds.count > 0 {
+                    LabeledContent("לחישות עם קול",
+                                   value: "\(coach.sounds.count) · \(ByteCountFormatter.string(fromByteCount: coach.sounds.bytes, countStyle: .file))")
+                    Button("מחק את הקול של הלחישות (ההקלטות נשארות)", role: .destructive) { confirmSounds = true }
+                }
             } header: {
                 Text("ייצוא למחשב")
             } footer: {
-                Text("כל הקלטה חדשה שומרת גם את תמונות הפה שלה (מוצפנות, רק בטלפון), כדי שאפשר יהיה לאמן במחשב גם את מודל הקריאה עצמו. הקלטות ישנות שמרו רק את מה שהמודל הפיק, בלי התמונות. הקובץ המיוצא (zip) אינו מוצפן ויש בו וידאו של הפה שלך: שלח אותו רק למחשב שלך (AirDrop או \"שמור בקבצים\"). הוא נמחק מהטלפון כשסוגרים את חלון השיתוף.")
+                Text("כל הקלטה חדשה שומרת גם את תמונות הפה שלה (מוצפנות, רק בטלפון), כדי שאפשר יהיה לאמן במחשב גם את מודל הקריאה עצמו. הקלטות ישנות שמרו רק את מה שהמודל הפיק, בלי התמונות. הקלטה בלחישה שומרת תמיד את תמונות הפה, וגם את הקול כששמעתי בו את הלחישה שלך. הקובץ המיוצא (zip) אינו מוצפן ויש בו וידאו של הפה שלך, ובלחישות גם את הקול שלך: שלח אותו רק למחשב שלך (AirDrop או \"שמור בקבצים\"). הוא נמחק מהטלפון כשסוגרים את חלון השיתוף.")
             }
 
             Section("עוד") {
@@ -176,6 +182,10 @@ struct TrainView: View {
         .confirmationDialog("למחוק את תמונות הפה של \(coach.mouths.count) הקלטות? ההקלטות והמודל נשארים.",
                             isPresented: $confirmMouths, titleVisibility: .visible) {
             Button("מחק את תמונות הפה", role: .destructive) { coach.deleteMouths() }
+        }
+        .confirmationDialog("למחוק את הקול של \(coach.sounds.count) לחישות? ההקלטות, תמונות הפה והמודל נשארים.",
+                            isPresented: $confirmSounds, titleVisibility: .visible) {
+            Button("מחק את הקול", role: .destructive) { coach.deleteSounds() }
         }
         .sheet(item: $exported, onDismiss: { Mouths.clearExports() }) { files in
             ShareSheet(urls: files.urls) { exported = nil }
@@ -201,6 +211,7 @@ struct TrainView: View {
                 let made = try await coach.exportMouths()
                 exportNote = (made.files.count == 1 ? "בקובץ \(made.count) הקלטות."
                               : "\(made.count) הקלטות ב־\(made.files.count) קבצים: שלח את כולם.")
+                    + (made.sounds == 0 ? "" : " \(made.sounds) מהן לחישות עם קול.")
                     + (made.lost == 0 ? "" : " \(made.lost) הקלטות לא נקראו ואינן שם.")
                 exported = ExportedFiles(urls: made.files)
             } catch {

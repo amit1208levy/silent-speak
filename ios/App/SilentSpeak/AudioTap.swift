@@ -1,10 +1,11 @@
 import AVFoundation
 import LipKit
 
-/// The microphone, only in the aloud mode and only while recording: 16 kHz
-/// mono samples for the transcriber, on the capture clock, and how loud each
-/// fiftieth of a second was (to cut the speech at its pauses). Nothing is
-/// written anywhere; the samples are dropped once handed over.
+/// The microphone, only in the aloud mode and the whisper option, and only
+/// while recording: 16 kHz mono samples on the capture clock, for the
+/// transcriber (with how loud each fiftieth of a second was, to cut the
+/// speech at its pauses) or for a whispered recording's sound (Hush). Nothing
+/// is written anywhere here; the samples are dropped once handed over.
 final class AudioTap: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     static let rate = 16_000.0
     /// Samples in one loudness window.
@@ -89,14 +90,31 @@ final class AudioTap: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
         }
     }
 
-    /// Forgets the sound before a capture time (never what was not yet measured).
-    func drop(before t: Double) {
+    /// The sound under a clip, from `start` (its first frame's time) to `end`,
+    /// as much of it as was kept, and how long after `start` it begins (when
+    /// the microphone started late).
+    func sound(from start: Double, to end: Double) -> (samples: [Float], offset: Double) {
+        lock.withLock {
+            guard let origin else { return ([], 0) }
+            let want = Int(((start - origin) * Self.rate).rounded())
+            let a = max(first, want)
+            let b = min(first + samples.count, Int(((end - origin) * Self.rate).rounded()))
+            guard b > a else { return ([], 0) }
+            return (Array(samples[(a - first)..<(b - first)]), Double(a - want) / Self.rate)
+        }
+    }
+
+    /// Forgets the sound before a capture time; while the speech is cut at
+    /// its pauses (`levels`), never what was not yet measured.
+    func drop(before t: Double, levels: Bool = true) {
         lock.withLock {
             guard let origin else { return }
-            let a = min(Int((t - origin) * Self.rate), measured, first + samples.count)
+            var a = min(Int((t - origin) * Self.rate), first + samples.count)
+            if levels { a = min(a, measured) }
             guard a > first else { return }
             samples.removeFirst(a - first)
             first = a
+            measured = max(measured, a)
         }
     }
 
