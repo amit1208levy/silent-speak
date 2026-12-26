@@ -204,7 +204,9 @@ struct TrainView: View {
                     + (made.lost == 0 ? "" : " \(made.lost) הקלטות לא נקראו ואינן שם.")
                 exported = ExportedFiles(urls: made.files)
             } catch {
-                exportNote = "לא הצלחתי להכין את הקובץ."
+                Mouths.clearExports()
+                exportNote = (error as? CocoaError)?.code == .fileWriteOutOfSpace
+                    ? "לא הצלחתי להכין את הקובץ: אין מספיק מקום פנוי בטלפון." : "לא הצלחתי להכין את הקובץ."
             }
         }
     }

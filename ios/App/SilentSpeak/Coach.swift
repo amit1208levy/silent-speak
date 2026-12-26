@@ -489,24 +489,31 @@ final class Coach: ObservableObject {
     /// done here: the next sentence may already be being recorded.
     @discardableResult
     func add(text: String, features: Features, mouth: Data? = nil) throws -> Entry {
-        guard let vault else { throw Failure.noEncoder }
         let r = Recording(text: text, features: features)
-        // Both or neither: a full phone would else leave out the crops, which
-        // are the most of it, and nobody would know.
-        if let mouth { try vault.write(mouth, as: "\(r.id).mouth") }
-        do {
-            try vault.write(try r.toData(), as: "\(r.id).rec")
-        } catch {
-            try? vault.delete("\(r.id).mouth")
-            throw error
-        }
-        if let mouth { mouths = (mouths.count + 1, mouths.bytes + Int64(mouth.count)) }
         let entry = Entry(id: r.id, text: r.text, date: r.date, frames: features.frames)
-        entries.append(entry)
-        try saveIndex()
+        try save(entry, rec: try r.toData(), mouth: mouth)
         refreshWordsSoon()
         if r.isTest { rescoreAll() }
         return entry
+    }
+
+    /// Writes a new recording and its place in the index: all of it or none.
+    /// A full phone would else leave out the crops, which are the most of it,
+    /// and nobody would know.
+    private func save(_ entry: Entry, rec: Data?, mouth: Data?) throws {
+        guard let vault else { throw Failure.noEncoder }
+        do {
+            if let mouth { try vault.write(mouth, as: "\(entry.id).mouth") }
+            if let rec { try vault.write(rec, as: "\(entry.id).rec") }
+            entries.append(entry)
+            try saveIndex()
+        } catch {
+            entries.removeAll { $0.id == entry.id }
+            try? vault.delete("\(entry.id).rec")
+            try? vault.delete("\(entry.id).mouth")
+            throw error
+        }
+        if let mouth { mouths = (mouths.count + 1, mouths.bytes + Int64(mouth.count)) }
     }
 
     /// What was learned from a clip of the test mode.
@@ -526,17 +533,14 @@ final class Coach: ObservableObject {
     @discardableResult
     func teach(_ text: String, _ clip: Tested) throws -> Taught {
         let text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard let vault, Self.textProblem(text, language: language) == nil else { throw Failure.noEncoder }
+        guard Self.textProblem(text, language: language) == nil else { throw Failure.noEncoder }
         let entry: Entry
         if let f = clip.features {
             entry = try add(text: text, features: f, mouth: keepMouths ? clip.mouth : nil)
         } else {
             entry = Entry(id: UUID().uuidString, text: text, date: Date(), frames: clip.frames)
-            try vault.write(clip.mouth, as: "\(entry.id).mouth")
-            entries.append(entry)
-            try saveIndex()
+            try save(entry, rec: nil, mouth: clip.mouth)
             waiting.append(entry)
-            refreshMouths()
             refreshWords()
         }
         return Taught(entry: entry, added: addPhrases(text).added > 0)

@@ -182,9 +182,11 @@ struct RecordView: View {
             script = Script(text: scriptText)
             camera.showMouth = showMouth
             camera.showPoints = showPoints
-            // Empty, or a sentence of the other language.
-            if mode == .train, !coach.bank.all.contains(sentence), !coach.phrases.contains(sentence) {
-                sentence = coach.prompt(test: false)
+            // Empty, or a sentence of the other language, or one that was here
+            // before the person added their own, which come first.
+            if mode == .train, !coach.phrases.contains(sentence) {
+                let next = coach.prompt(test: false)
+                if !coach.bank.all.contains(sentence) || coach.phrases.contains(next) { sentence = next }
             }
             camera.autoStop = {
                 armed = false
