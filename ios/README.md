@@ -5,10 +5,25 @@ The iPhone app runs everything on the phone: the camera, the visual encoder
 Nothing is sent anywhere.
 
 Status: **build 3.** Record Hebrew sentences with the front camera (tap to
-start and tap again to stop; the clips are processed in the background), train the personal model
+start and tap again to stop, or keep going: a tap at the end of each sentence
+saves it and starts the next one at once; the clips are processed in the
+background), train the personal model
 on the phone, and test it: in the Test tab the person says whatever they
-choose, sees what the model read, and marks it right or wrong (only that
-verdict is kept, `judgments.json`, not the clip).
+choose, sees what the model read, and marks it right or wrong
+(`judgments.json`). The clip itself is not kept, unless the person then says
+what it was, for the model to learn from.
+
+Teaching from the Test tab (`App/SilentSpeak/TeachView.swift`): after "wrong",
+the person picks what they said from the known sentences that fit best, or
+types it. The clip becomes a recording like any other, for the next training
+on the phone or on a computer, and the sentence joins the person's own
+sentences (`phrases.json`, encrypted in the vault), which every model picks
+from, from then on. They can also be typed in, many at once ("המשפטים שלי" on
+the Test tab and in the Train tab), without recording them. A known sentence is
+picked out far more surely than any other sentence is read. The phone does not
+hold the lip encoder beside a model from a computer, so what such a model read
+is saved with its mouth crops alone, and the encoder reads them when it is next
+in memory (or before a training).
 
 Sounds, not letters: the personal model learns how the words sound
 (`LipKit/.../Pronouncer.swift`: a e i o u and 24 consonants), since lips show

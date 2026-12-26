@@ -69,6 +69,9 @@ final class Coach: ObservableObject {
     /// be saved: a crop guessed for most of the frames is not worth training on.
     nonisolated static let minKept = 0.75
 
+    /// The most sentences of their own a person can add.
+    nonisolated static let mostPhrases = 2000
+
     static let minToTrain = 20
     static let trainEvery = 20
 
@@ -89,6 +92,10 @@ final class Coach: ObservableObject {
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var metrics: [Metrics] = []
     @Published private(set) var judgments: [Judgment] = []
+    /// Sentences of the person's own for the models to recognise, besides the
+    /// bank's and the recorded ones: typed in, or said in the test mode and
+    /// taught there (teach). The newest first.
+    @Published private(set) var phrases: [String] = []
     @Published private(set) var model: PersonalModel?
     @Published private(set) var training = false
     @Published private(set) var progress = 0.0
@@ -108,6 +115,8 @@ final class Coach: ObservableObject {
     private var deepChanges: AnyCancellable?
 
     private var vault: Vault?
+    /// Recordings that have only their mouth crops yet (see teach).
+    private var waiting: [Entry] = []
     private var encoderTask: Task<Encoder, Error>?
     /// English's ready reader, loaded on first use.
     private var stockTask: Task<StockModel, Error>?
@@ -175,13 +184,16 @@ final class Coach: ObservableObject {
 
     // MARK: prompts
 
-    /// The next sentence to record: one of the least-recorded of the right
-    /// kind; for training, of those the one that adds the most letter pairs
-    /// the recordings do not show yet (see Coverage).
+    /// The next sentence to record, of the right kind: the person's own that
+    /// were never recorded come first; then one of the least-recorded of all.
+    /// For training, of those the one that adds the most letter pairs the
+    /// recordings do not show yet (see Coverage).
     func prompt(test: Bool, skip: String = "") -> String {
-        let pool = (test ? bank.test : bank.train).filter { $0 != skip }
-        var counts: [String: Int] = [:]
+        let own = phrases.filter { Split.isTestSentence($0) == test && $0 != skip }
+        var counts = queued
         for e in entries where e.isTest == test { counts[e.text, default: 0] += 1 }
+        let new = own.filter { counts[$0] == nil }
+        let pool = new.isEmpty ? own + (test ? bank.test : bank.train).filter { $0 != skip } : new
         var rng = SystemRandomNumberGenerator()
         let coverage = test ? Coverage() : Coverage(texts: trainEntries.map(\.text))
         return coverage.pick(pool, recorded: counts, best: test ? pool.count : 5, using: &rng) ?? ""
@@ -194,11 +206,37 @@ final class Coach: ObservableObject {
         return (Coverage(texts: trainEntries.map(\.text)).covered(all), all.count)
     }
 
-    /// What reading chooses from: the bank and the user's own training
-    /// sentences, never the text of a test recording that is not in the bank.
+    /// What reading chooses from: the bank, the sentences the person added
+    /// and their own training sentences, one of each; never the text of a test
+    /// recording that is in neither of the first two.
     var candidates: [String] {
         var seen = Set<String>()
-        return (bank.all + trainEntries.map(\.text)).filter { seen.insert($0).inserted }
+        return (bank.all + phrases + trainEntries.map(\.text)).filter { seen.insert(TextNorm.normalize($0)).inserted }
+    }
+
+    // MARK: the person's own sentences
+
+    /// Adds sentences, one a line. Returns how many were new, and the lines
+    /// that the models cannot read as they are (see textProblem).
+    @discardableResult
+    func addPhrases(_ text: String) -> (added: Int, refused: [String]) {
+        let lines = SentenceBank(text: text).all
+        let known = Set((bank.all + phrases).map(TextNorm.normalize))
+        let good = lines.filter { Self.textProblem($0, language: language) == nil }
+        let new = good.filter { !known.contains(TextNorm.normalize($0)) }
+        if !new.isEmpty {
+            phrases = Array((new + phrases).prefix(Self.mostPhrases))
+            try? savePhrases()
+            refreshWords()
+        }
+        return (new.count, lines.filter { Self.textProblem($0, language: language) != nil })
+    }
+
+    func deletePhrase(_ text: String) {
+        let gone = TextNorm.normalize(text)
+        phrases.removeAll { TextNorm.normalize($0) == gone }
+        try? savePhrases()
+        refreshWords()
     }
 
     // MARK: recording
@@ -218,6 +256,7 @@ final class Coach: ObservableObject {
             let e = try await encoderTask!.value
             encoderReady = true
             encoderFailed = false
+            encodeWaiting()
             return e
         } catch {
             encoderTask = nil
@@ -257,10 +296,21 @@ final class Coach: ObservableObject {
         CrashWatch.shared.doing("מודל הקריאה שוחרר")
     }
 
+    /// A clip of the test mode. It is kept in memory only, and only until the
+    /// next one, so that the person can say what it was (teach).
+    struct Tested {
+        /// Its mouth crops, packed (Mouths).
+        let mouth: Data
+        let frames: Int
+        /// What the lip encoder made of it; nil when a model from the
+        /// computer read it, for which the encoder leaves the memory.
+        let features: Features?
+    }
+
     /// The outcome of one queued clip.
     enum Outcome {
         case saved(Entry, Reading?)
-        case read(Reading?)
+        case read(Reading?, Tested?)
         case failed(String?, Error)
     }
 
@@ -269,6 +319,8 @@ final class Coach: ObservableObject {
         didSet { holdWhileProcessing() }
     }
     private var tail: Task<Void, Never>?
+    /// The sentences of the clips that are not saved yet.
+    private var queued: [String: Int] = [:]
     private var processing: UIBackgroundTaskIdentifier = .invalid
 
     /// Asks iOS for time to finish the queued clips if the app goes to the
@@ -293,18 +345,22 @@ final class Coach: ObservableObject {
     /// then encoded in order; with text it is saved, without it only read.
     func enqueue(_ clip: Camera.Clip, text: String?, done: @escaping @MainActor (Outcome) -> Void) {
         pending += 1
+        if let text { queued[text, default: 0] += 1 }
         let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
         let keep = text != nil && keepMouths
         let previous = tail
         tail = Task { @MainActor in
             await previous?.value
-            defer { self.pending -= 1 }
+            defer {
+                self.pending -= 1
+                if let text, let n = self.queued[text] { self.queued[text] = n > 1 ? n - 1 : nil }
+            }
             do {
                 let c = try await crops.value
                 if text == nil, let deep = self.deep, let id = deep.chosen {
-                    guard !self.training else { return done(.read(nil)) }
+                    guard !self.training else { return done(.read(nil, nil)) }
                     let r = try await deep.read(c, with: id, known: self.candidates)
-                    return done(.read(self.shown(r)))
+                    return done(.read(self.shown(r), await Coach.tested(c, nil)))
                 }
                 let encoder = try await self.loadEncoder()
                 let f = try await ModelGate.shared.run {
@@ -321,7 +377,7 @@ final class Coach: ObservableObject {
                         if r == nil { r = Reading(text: "", closest: [], right: nil, personal: false) }
                         r?.stock = s
                     }
-                    done(.read(r))
+                    done(.read(r, await Coach.tested(c, f)))
                 }
             } catch {
                 done(.failed(text, error))
@@ -393,6 +449,10 @@ final class Coach: ObservableObject {
         return try MouthCrop.crops(frames: clip.frames, points: clip.points)
     }
 
+    nonisolated private static func tested(_ crops: [[UInt8]], _ features: Features?) async -> Tested? {
+        await packed(crops).map { Tested(mouth: $0, frames: crops.count, features: features) }
+    }
+
     /// Packed mouth crops (Mouths), off the main thread; nil if they cannot
     /// be packed (the recording is still saved, without them).
     nonisolated static func packed(_ crops: [[UInt8]]) async -> Data? {
@@ -412,6 +472,88 @@ final class Coach: ObservableObject {
         refreshWords()
         if r.isTest { rescoreAll() }
         return reading
+    }
+
+    /// What was learned from a clip of the test mode.
+    struct Taught: Equatable {
+        let entry: Entry
+        /// The sentence was not one of the person's own before.
+        let added: Bool
+    }
+
+    /// Learns what was said in a clip of the test mode: the clip becomes a
+    /// recording with that text, for the next training here or on a computer,
+    /// and the sentence is one that the models recognise from now on.
+    ///
+    /// The phone does not hold the lip encoder beside a model from the
+    /// computer, so what such a model read is saved with its mouth crops
+    /// alone; the encoder reads them when it is next in memory.
+    @discardableResult
+    func teach(_ text: String, _ clip: Tested) throws -> Taught {
+        let text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard let vault, Self.textProblem(text, language: language) == nil else { throw Failure.noEncoder }
+        if let f = clip.features {
+            _ = try add(text: text, features: f, mouth: keepMouths ? clip.mouth : nil)
+        } else {
+            let entry = Entry(id: UUID().uuidString, text: text, date: Date(), frames: clip.frames)
+            try vault.write(clip.mouth, as: "\(entry.id).mouth")
+            entries.append(entry)
+            try saveIndex()
+            waiting.append(entry)
+            refreshMouths()
+            refreshWords()
+        }
+        guard let entry = entries.last else { throw Failure.noEncoder }
+        return Taught(entry: entry, added: addPhrases(text).added > 0)
+    }
+
+    /// Takes that back.
+    func forget(_ taught: Taught) {
+        delete(taught.entry)
+        if taught.added { deletePhrase(taught.entry.text) }
+    }
+
+    /// Queues the recordings that wait for the lip encoder, now that it is
+    /// in memory (not while a model from the computer is taking its place).
+    private func encodeWaiting() {
+        guard let vault, !waiting.isEmpty else { return }
+        if let state = deep?.state, state == .loading || state == .ready { return }
+        let todo = waiting
+        waiting = []
+        for e in todo {
+            pending += 1
+            let previous = tail
+            tail = Task { @MainActor in
+                await previous?.value
+                defer { self.pending -= 1 }
+                guard self.entries.contains(e) else { return }            // deleted meanwhile
+                do {
+                    let encoder = try await self.loadEncoder()
+                    let f = try await ModelGate.shared.run {
+                        try await Task.detached(priority: .utility) {
+                            try vault.read("\(e.id).mouth").map { try encoder.features(try Mouths.crops($0)) }
+                        }.value
+                    }
+                    guard let f, self.entries.contains(e) else { return }
+                    try vault.write(try Recording(id: e.id, text: e.text, date: e.date, features: f).toData(), as: "\(e.id).rec")
+                    if !self.keepMouths {                                 // kept until now only for this
+                        try? vault.delete("\(e.id).mouth")
+                        self.refreshMouths()
+                    }
+                } catch {
+                    // Again, the next time the encoder loads.
+                    if self.entries.contains(e) { self.waiting.append(e) }
+                }
+            }
+        }
+    }
+
+    /// Finishes what waits for the lip encoder, before a training.
+    func finishWaiting() async {
+        guard !waiting.isEmpty else { return }
+        deep?.unload()
+        _ = try? await loadEncoder()
+        await tail?.value
     }
 
     /// What the model reads in a clip, without keeping it: the letters it
@@ -477,7 +619,7 @@ final class Coach: ObservableObject {
     func refreshWords() {
         guard let model, !corpus.isEmpty else { return }
         let sentences = candidates, vocab = model.vocab, corpus = corpus, pronouncer = model.pronouncer
-        let key = "\(vocab.joined())|\(sentences.count)|\(entries.last?.id ?? "")"
+        let key = "\(vocab.joined())|\(sentences.count)|\(entries.last?.id ?? "")|\(phrases.first ?? "")"
         guard key != wordsKey else { return }
         wordsKey = key
         let previous = wordsTask
@@ -574,6 +716,8 @@ final class Coach: ObservableObject {
         entries = []
         metrics = []
         judgments = []
+        phrases = []
+        waiting = []
         model = nil
         words = nil
         wordsKey = ""
@@ -886,6 +1030,11 @@ final class Coach: ObservableObject {
         if let d = try? vault.read("judgments.json"), let j = try? JSONDecoder().decode([Judgment].self, from: d) {
             judgments = j
         }
+        if let d = try? vault.read("phrases.json"), let p = try? JSONDecoder().decode([String].self, from: d) {
+            phrases = p
+        }
+        let encoded = Set(vault.names(suffix: ".rec"))
+        waiting = entries.filter { !encoded.contains("\($0.id).rec") }
         if let d = try? vault.read("model.safetensors") {
             model = try? PersonalModel.from(data: d, pronouncer: pronouncer)
             // Saved before the pace was kept with the model.
@@ -897,6 +1046,7 @@ final class Coach: ObservableObject {
 
     private func saveIndex() throws { try vault?.write(try JSONEncoder().encode(entries), as: "index.json") }
     private func saveMetrics() throws { try vault?.write(try JSONEncoder().encode(metrics), as: "metrics.json") }
+    private func savePhrases() throws { try vault?.write(try JSONEncoder().encode(phrases), as: "phrases.json") }
     private func saveJudgments() throws { try vault?.write(try JSONEncoder().encode(judgments), as: "judgments.json") }
 }
 

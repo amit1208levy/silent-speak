@@ -66,6 +66,7 @@ struct TrainView: View {
                         let (seconds, scratch) = (minutes * 60, fromScratch)
                         Task {
                             await release?.value
+                            await coach.finishWaiting()
                             coach.train(seconds: seconds, fromScratch: scratch)
                         }
                     }
@@ -162,6 +163,7 @@ struct TrainView: View {
             }
 
             Section("עוד") {
+                NavigationLink("המשפטים שלי (\(coach.phrases.count))") { PhrasesView() }
                 NavigationLink("כל המשפטים") { SentencesView() }
                 Button("מחק את כל ההקלטות והמודלים", role: .destructive) { confirmErase = true }
                     .disabled(coach.training)

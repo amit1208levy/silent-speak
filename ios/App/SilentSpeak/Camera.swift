@@ -280,17 +280,34 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         DispatchQueue.main.async { onPiece(clip) }
     }
 
-    /// Stops and hands over the clip, at 25 frames a second.
+    /// What was recorded so far, at 25 frames a second; it starts over from here.
+    private func takeClip() -> Clip {
+        let idx = Resample.indices(times: times)
+        defer {
+            frames = []
+            points = []
+            times = []
+        }
+        return Clip(frames: idx.map { frames[$0] }, points: idx.map { points[$0] })
+    }
+
+    /// Hands over the clip so far and goes on recording the next one at once.
+    func nextRecording(_ done: @escaping (Clip) -> Void) {
+        queue.async {
+            guard self.isRecording, self.cuts == nil else { return }
+            let clip = self.takeClip()
+            self.capped = false
+            DispatchQueue.main.async { done(clip) }
+        }
+    }
+
+    /// Stops and hands over the clip.
     func stopRecording(_ done: @escaping (Clip) -> Void) {
         queue.async {
             self.isRecording = false
-            let idx = Resample.indices(times: self.times)
-            var clip = Clip(frames: idx.map { self.frames[$0] }, points: idx.map { self.points[$0] })
+            var clip = self.takeClip()
             let heard = self.audio.end()
             if self.micInput != nil { clip.audio = heard }
-            self.frames = []
-            self.points = []
-            self.times = []
             DispatchQueue.main.async {
                 self.recording = false
                 done(clip)

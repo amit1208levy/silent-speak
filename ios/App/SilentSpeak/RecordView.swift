@@ -4,7 +4,9 @@ import SwiftUI
 import UIKit
 
 /// The one camera screen. Three modes:
-/// - Recording: a training sentence to say; saved for training.
+/// - Recording: a training sentence to say without a voice; saved for
+///   training. One at a time, or one after the other without stopping, with a
+///   tap at the end of each.
 /// - Aloud: talk freely, aloud, for as long as you like; the speech is cut at
 ///   its pauses into pieces of up to 20 s, each is transcribed (Hebrew
 ///   Whisper, on the phone) while you go on talking, and at the end you
@@ -15,8 +17,9 @@ import UIKit
 ///   piece is saved with the text's own words (exact, whatever the
 ///   transcription got wrong).
 /// - Test: say whatever you choose; the screen shows what the model read and
-///   you mark it right or wrong. Only that verdict is kept (the chart of
-///   progress is drawn from it); the clip is not.
+///   you mark it right or wrong (the chart of progress is drawn from that).
+///   The clip is kept only if you then say what it was, for the model to
+///   learn from (TeachView).
 /// One screen (not one per tab) so that there is only ever one camera picture.
 /// Tap to start and tap again at the end of the sentence; the next sentence
 /// appears at once and the clip is processed in the background.
@@ -39,6 +42,8 @@ struct RecordView: View {
     // memory), so coming back shows the same mode and sentence.
     @SceneStorage("record.mode") private var mode = Mode.train
     @SceneStorage("record.sentence") private var sentence = ""
+    /// Recording mode: sentence after sentence without stopping.
+    @AppStorage("record.running") private var running = false
     /// Recording was asked for (a tap, or a press still held) and starts as
     /// soon as the mouth is seen well.
     @State private var armed = false
@@ -53,6 +58,10 @@ struct RecordView: View {
     @State private var readingFor: String?
     /// The verdict given on the reading on screen (test mode), if any.
     @State private var verdict: Coach.Judgment?
+    /// The clip of that reading, and what was learned from it, if it was.
+    @State private var tested: Coach.Tested?
+    @State private var taught: Coach.Taught?
+    @State private var showPhrases = false
     /// The pieces of the aloud session, and whether their texts are being checked.
     @StateObject private var talk = Talk()
     @State private var reviewing = false
@@ -174,24 +183,31 @@ struct RecordView: View {
             camera.showMouth = showMouth
             camera.showPoints = showPoints
             // Empty, or a sentence of the other language.
-            if mode == .train, !coach.bank.all.contains(sentence) { sentence = coach.prompt(test: false) }
-            camera.autoStop = { armed = false; if camera.recording { stop() } }
+            if mode == .train, !coach.bank.all.contains(sentence), !coach.phrases.contains(sentence) {
+                sentence = coach.prompt(test: false)
+            }
+            camera.autoStop = {
+                armed = false
+                guard camera.recording else { return }
+                if goesOn {
+                    finish()
+                    message = "עצרתי: עברו \(Int(Camera.maxSeconds)) שניות בלי הקשה. המשפט האחרון לא נשמר."
+                } else {
+                    stop()
+                }
+            }
             camera.start()
         }
         .onChange(of: showMouth) { _, on in camera.showMouth = on }
         .onChange(of: mode) { _, m in
-            reading = nil
-            message = ""
+            clearReading()
             last = nil
-            verdict = nil
             sentence = m == .train ? coach.prompt(test: false) : ""
             if m.aloud { voiceOn() } else { camera.disableAudio() }
             if m == .test { useDeep() } else if m == .train { leaveDeep() }
         }
         .onChange(of: coach.deep?.chosen) { _, chosen in
-            reading = nil
-            verdict = nil
-            message = ""
+            clearReading()
             guard mode == .test else { return }
             if chosen != nil { useDeep() } else { Task { try? await coach.loadEncoder() } }
         }
@@ -201,6 +217,22 @@ struct RecordView: View {
             scriptPos = min(scriptPos, script.words.count)
         }
         .sheet(isPresented: $editingScript) { ScriptEditor(text: $scriptText, language: coach.language) }
+        .sheet(isPresented: $showPhrases) {
+            NavigationStack {
+                PhrasesView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("סגור") { showPhrases = false } }
+                    }
+            }
+        }
+    }
+
+    private func clearReading() {
+        reading = nil
+        verdict = nil
+        tested = nil
+        taught = nil
+        message = ""
     }
 
     private var faceLabel: String {
@@ -275,6 +307,21 @@ struct RecordView: View {
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.5)
                 .frame(minHeight: 70)
+            if camera.recording, running {
+                HStack {
+                    Button("טעיתי, שוב") {
+                        startedAt = Date()
+                        camera.nextRecording { _ in }
+                    }
+                    Spacer()
+                    Button("סיום") { finish() }.bold()
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Toggle("ברצף: הקשה בסוף כל משפט, והבא מיד מתחיל", isOn: $running)
+                    .font(.callout)
+                    .disabled(camera.recording)
+            }
             HStack {
                 Button("משפט אחר") { sentence = coach.prompt(test: false, skip: sentence) }
                     .disabled(camera.recording)
@@ -323,11 +370,14 @@ struct RecordView: View {
             deleteLast
         case .test:
             Text(coach.language == .english
-                 ? "תגיד בלי קול מה שאתה רוצה באנגלית. הקורא המוכן, וגם המודל שלך כשיש, יכתבו מה הם חושבים שאמרת, ואתה תסמן אם צדק או טעה. ההקלטה עצמה לא נשמרת."
-                 : "תגיד בלי קול מה שאתה רוצה. המודל יכתוב מה הוא חושב שאמרת, במילים מהמילון העברי, ואתה תסמן אם הוא צדק או טעה. ההקלטה עצמה לא נשמרת.")
+                 ? "תגיד בלי קול מה שאתה רוצה באנגלית. הקורא המוכן, וגם המודל שלך כשיש, יכתבו מה הם חושבים שאמרת, ואתה תסמן אם צדק או טעה. ההקלטה נשמרת רק אם תלמד ממנה את המודל."
+                 : "תגיד משהו, והמודל יכתוב מה הוא חושב שאמרת. משפטים מהרשימה או מ\"המשפטים שלי\" הוא מזהה הכי טוב. במשפט חופשי יהיו עוד הרבה טעויות. אם הוא טעה, תסמן ותכתוב מה אמרת, והוא ילמד.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 70)
+            Button("המשפטים שלי (\(coach.phrases.count))") { showPhrases = true }
+                .font(.callout)
+                .disabled(camera.recording)
             if let deep = coach.deep, !deep.all.isEmpty {
                 HStack {
                     Text("מי קורא:").foregroundStyle(.secondary)
@@ -381,12 +431,17 @@ struct RecordView: View {
                       systemImage: verdict.right ? "checkmark.circle.fill" : "xmark.circle.fill")
                     .foregroundStyle(verdict.right ? .green : .red)
                 Spacer()
-                Button("בטל סימון") {
-                    coach.undoJudgment(verdict)
-                    self.verdict = nil
+                if taught == nil {
+                    Button("בטל סימון") {
+                        coach.undoJudgment(verdict)
+                        self.verdict = nil
+                    }
                 }
             }
             .font(.callout)
+            if let tested, let reading {
+                TeachView(clip: tested, reading: reading, right: verdict.right, taught: $taught)
+            }
         } else if coach.model != nil || deepModel != nil {
             // What the model wrote is what counts: reading anything is the aim.
             // The closest sentence from the list only when there is no such
@@ -538,7 +593,7 @@ struct RecordView: View {
     }
 
     private var buttonTitle: String {
-        if camera.recording { return "הקש לסיום" }
+        if camera.recording { return goesOn ? "הקש בסוף המשפט" : "הקש לסיום" }
         if armed { return "מתחיל כשהפה ייראה טוב (הקש לביטול)" }
         if camera.state == .running && !camera.faceOK { return "קודם שהפה ייראה טוב" }
         return "הקש ודבר"
@@ -553,7 +608,7 @@ struct RecordView: View {
         touchArmed = false
         if camera.recording {
             armed = false
-            stop()
+            if goesOn { next() } else { stop() }
         } else if armed {
             armed = false
         } else {
@@ -565,7 +620,7 @@ struct RecordView: View {
 
     private func touchUp() {
         defer { touchAt = nil; touchArmed = false }
-        guard touchArmed, camera.recording, let touchAt else { return }
+        guard touchArmed, camera.recording, !goesOn, let touchAt else { return }
         // Held while speaking: the release ends it. A short tap leaves it
         // recording until the next tap.
         let since = max(touchAt, startedAt)
@@ -577,9 +632,7 @@ struct RecordView: View {
 
     private func start() {
         armed = false
-        reading = nil
-        verdict = nil
-        message = ""
+        clearReading()
         startedAt = Date()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         CrashWatch.shared.doing("מקליט (\(mode.rawValue))")
@@ -596,6 +649,26 @@ struct RecordView: View {
         }
     }
 
+    /// Recording goes on after a tap, with the next sentence.
+    private var goesOn: Bool { mode == .train && running }
+
+    /// The end of a sentence, while recording one after the other: it is
+    /// saved in the background, and the next one is already being recorded.
+    private func next() {
+        guard Date().timeIntervalSince(startedAt) >= 0.3 else { return }      // the same tap twice
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let said = sentence
+        startedAt = Date()
+        sentence = coach.prompt(test: false, skip: said)
+        camera.nextRecording { keep($0, text: said) }
+    }
+
+    /// Ends that, without the sentence that was not finished.
+    private func finish() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        camera.stopRecording { _ in }
+    }
+
     private func stop() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         let m = mode
@@ -610,27 +683,32 @@ struct RecordView: View {
             return
         }
         let text: String? = m == .test ? nil : sentence
-        camera.stopRecording { clip in
-            coach.enqueue(clip, text: text) { outcome in
-                guard m == mode else { return }
-                switch outcome {
-                case let .saved(entry, _):
-                    last = entry
-                    message = "נשמרה (\(coach.trainEntries.count) הקלטות אימון)."
-                case let .read(r):
-                    reading = r
-                    readingFor = nil
-                    verdict = nil
-                    if r == nil { message = "אין עדיין מודל לקריאה." }
-                case let .failed(t, error):
-                    message = Self.failure(error, text: t)
-                    // The same sentence again.
-                    if (error as? Coach.Failure) == .leftOut, let t, m == .train { sentence = t }
-                }
-            }
-        }
+        camera.stopRecording { keep($0, text: text) }
         // The next sentence at once; this one is processed in the background.
         if m == .train { sentence = coach.prompt(test: false, skip: sentence) }
+    }
+
+    /// A clip that ended: saved with its sentence, or read (no text).
+    private func keep(_ clip: Camera.Clip, text: String?) {
+        let m = mode
+        coach.enqueue(clip, text: text) { outcome in
+            guard m == mode else { return }
+            switch outcome {
+            case let .saved(entry, _):
+                last = entry
+                message = "נשמרה (\(coach.trainEntries.count) הקלטות אימון)."
+            case let .read(r, clip):
+                clearReading()
+                reading = r
+                tested = clip
+                readingFor = nil
+                if r == nil { message = "אין עדיין מודל לקריאה." }
+            case let .failed(t, error):
+                message = Self.failure(error, text: t)
+                // The same sentence again (unless another one is being said).
+                if (error as? Coach.Failure) == .leftOut, let t, m == .train, !camera.recording { sentence = t }
+            }
+        }
     }
 }
 
