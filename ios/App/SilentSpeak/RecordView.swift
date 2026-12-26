@@ -479,10 +479,11 @@ struct RecordView: View {
         } else if coach.canRecord, coach.encoderFailed {
             Button("לא הצלחתי לטעון את מודל הקריאה. לנסות שוב") { Task { try? await coach.loadEncoder() } }
                 .font(.footnote)
+            if mode != .test { Text("ההקלטות נשמרות גם בלעדיו.").font(.footnote).foregroundStyle(.secondary) }
         } else if coach.canRecord, !coach.encoderReady {
             HStack(spacing: 8) {
                 ProgressView()
-                Text("מכין את מודל הקריאה…")
+                Text("מכין את מודל הקריאה…" + (mode == .test ? "" : " אפשר להקליט בינתיים, הכול נשמר."))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -540,6 +541,13 @@ struct RecordView: View {
             HStack(spacing: 6) {
                 ProgressView()
                 Text("מעבד ברקע: \(coach.pending)").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let step = coach.step {
+                TimelineView(.periodic(from: step.since, by: 1)) { now in
+                    let seconds = Int(now.date.timeIntervalSince(step.since))
+                    Text(step.what + "…" + (seconds < 3 ? "" : " \(seconds) שניות"))
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }
         }
         if mode.aloud, camera.recording {
@@ -766,7 +774,7 @@ extension RecordView {
         let sound = clip.audio
         Task {
             do {
-                d.mouth = try await Coach.mouth(of: clip)
+                d.prepared = try await Coach.prepared(clip)
             } catch {
                 d.failure = Self.failure(error, text: nil)
             }
@@ -823,33 +831,21 @@ extension RecordView {
             message = "לא שמעתי דיבור. דבר בקול, ונסה שוב."
         } else {
             reviewing = true
-            encodeTalk(talk.drafts)
+            swapModels(after: talk.drafts)
         }
     }
 
-    /// Once every piece is transcribed and cropped, lets go of the
-    /// transcriber and encodes the pieces' crops: the phone cannot hold the
-    /// transcriber and the lip encoder at once (build 97 was closed by iOS
-    /// at 3.4 GB while both were in memory). The next session loads the
-    /// transcriber again.
-    func encodeTalk(_ drafts: [VoiceDraft]) {
+    /// Once every piece is transcribed, the lip encoder takes the
+    /// transcriber's place, to read the pieces that are saved: the phone
+    /// cannot hold both at once (build 97 was closed by iOS at 3.4 GB while
+    /// both were in memory). The next session loads the transcriber again.
+    func swapModels(after drafts: [VoiceDraft]) {
         Task {
-            while drafts.contains(where: { $0.transcribing || ($0.mouth == nil && $0.failure == nil) }) {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
+            while drafts.contains(where: \.transcribing) { try? await Task.sleep(nanoseconds: 200_000_000) }
             await transcriber.unload()?.value
             // iOS takes a moment to give back what the transcriber held.
-            let free = await Coach.waitForMemory(mb: 1600, seconds: 5)
-            CrashWatch.shared.doing("מכין את הווידאו של \(drafts.count) קטעים (פנוי \(free) MB)")
-            for d in drafts where d.prepared == nil && d.failure == nil {
-                // Thrown away meanwhile (the whole talk, or this piece).
-                guard talk.drafts.contains(where: { $0 === d }), let m = d.mouth else { continue }
-                do {
-                    d.prepared = try await coach.prepare(mouth: m)
-                } catch {
-                    d.failure = Self.failure(error, text: nil)
-                }
-            }
+            _ = await Coach.waitForMemory(mb: 1600, seconds: 5)
+            _ = try? await coach.loadEncoder()
         }
     }
 
@@ -911,9 +907,7 @@ final class VoiceDraft: ObservableObject, Identifiable {
     @Published var transcribing = true
     /// Something to tell about the transcription (no sound, failed).
     @Published var note: String?
-    /// The piece's mouth crops, packed (Mouths), until they are encoded.
-    var mouth: Data?
-    /// The piece, ready to save (nil while it is being prepared).
+    /// The piece, ready to save (nil while it is being cut to its mouth crops).
     @Published var prepared: Coach.Prepared?
     /// Why the piece cannot be saved (the mouth was not seen well, …).
     @Published var failure: String?

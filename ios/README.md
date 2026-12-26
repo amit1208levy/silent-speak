@@ -22,10 +22,15 @@ from, from then on. They can also be typed in, many at once ("המשפטים ש�
 the Test tab and in the Train tab), without recording them. A pasted article
 is cut into its sentences there, and the Recording tab asks for them in their
 order: a text of one's own to record without a voice. A known sentence is
-picked out far more surely than any other sentence is read. The phone does not
-hold the lip encoder beside a model from a computer, so what such a model read
-is saved with its mouth crops alone, and the encoder reads them when it is next
-in memory (or before a training).
+picked out far more surely than any other sentence is read.
+
+A recording is saved at once, by its mouth crops, and the lip encoder reads
+them afterwards, for a training on the phone (`encodeWaiting` in `Coach.swift`):
+now if it is in memory, else when it next is, or before a training. So no
+recording hangs on a model that is still loading, does not load, or is out of
+memory because a model from a computer or the transcriber has its place. A clip
+of the Test tab goes before those that wait, and the screen says what is being
+done with it, and for how long.
 
 Sounds, not letters: the personal model learns how the words sound
 (`LipKit/.../Pronouncer.swift`: a e i o u and 24 consonants), since lips show
@@ -65,7 +70,8 @@ transcriber (minutes), and what those chips made of it was never checked.
 
 Mouth crops for a computer: each new recording also keeps its mouth crops
 (`App/SilentSpeak/Mouths.swift`: 96x96 grey per frame, zlib, encrypted in the
-vault like the rest; a switch in the Train tab turns this off), so that more of
+vault like the rest; with a switch in the Train tab they are kept only until
+the lip encoder has read them), so that more of
 the reading model than the phone can train (its top layers) can later be
 trained on a computer. "Export to a computer" there writes a zip, not
 encrypted, of `clips.json` and a picture per recording: its crops side by side
@@ -126,7 +132,8 @@ the end the person corrects the texts on a sheet (or deletes a piece) and the
 pieces are saved for training with them. The phone cannot hold Whisper and the
 lip encoder at once (iOS closed the app at 3.4 GB): during a talk each piece is
 only cut to its mouth crops and packed, and once every piece is transcribed
-Whisper is let go and the crops are encoded; the next talk loads Whisper again.
+Whisper is let go, and the encoder reads the pieces that are saved; the next
+talk loads Whisper again.
 Only the piece still being said is held as camera frames.
 
 The Script mode ("תסריט") is the same, with a long text the person pastes and
