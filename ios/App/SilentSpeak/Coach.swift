@@ -54,7 +54,8 @@ final class Coach: ObservableObject {
         let date: Date
         let version: Int
         let right: Bool
-        /// A model from the computer (DeepModels), which has no version here.
+        /// A model from the computer (DeepModels) or the ready reader
+        /// (stockReader), which have no version here.
         var model: String? = nil
     }
 
@@ -147,12 +148,12 @@ final class Coach: ObservableObject {
     /// Recordings that have only their mouth crops yet (see teach).
     private var waiting: [Entry] = []
     private var encoderTask: Task<Encoder, Error>?
-    /// English's ready reader, loaded on first use.
+    /// English's ready reader, in memory while the test mode uses it.
     private var stockTask: Task<StockModel, Error>?
+    @Published private(set) var stockState = DeepModels.State.idle
     /// Whether this language reads with no personal model (English only).
     var hasStock: Bool { language == .english && StockModel.isBundled }
-    /// The reading model loads once per launch; the first launch after an
-    /// install also prepares it for this phone's chip, which can take a minute.
+    /// The reading model loads once per launch, in a few seconds.
     @Published private(set) var encoderReady = false
     @Published private(set) var encoderFailed = false
     private let stopFlag = Flag()
@@ -320,8 +321,11 @@ final class Coach: ObservableObject {
         encoderTask = task
     }
 
+    /// English's ready reader goes with it.
     func unloadEncoder() {
-        guard pending == 0, encoderTask != nil else { return }
+        guard pending == 0 else { return }
+        unloadStock()
+        guard encoderTask != nil else { return }
         encoderTask = nil
         CrashWatch.shared.doing("מודל הקריאה שוחרר")
     }
@@ -401,9 +405,14 @@ final class Coach: ObservableObject {
                     done(.saved(try self.add(text: text, features: f, mouth: mouth)))
                 } else {
                     var r = self.read(f)
-                    if let s = await self.stockRead(f) {
-                        if r == nil { r = Reading(text: "", closest: [], right: nil, personal: false) }
-                        r?.stock = s
+                    if self.hasStock {
+                        do {
+                            let s = try await self.stockRead(f)
+                            if r == nil { r = Reading(text: "", closest: [], right: nil, personal: false) }
+                            r?.stock = s
+                        } catch {
+                            if r == nil { throw error }           // else the person's own model did read
+                        }
                     }
                     done(.read(r, await Coach.tested(c, f)))
                 }
@@ -618,24 +627,42 @@ final class Coach: ObservableObject {
         Reading(text: pronouncer?.shown(r.sounds) ?? r.sounds, sounds: true, free: r.free, closest: r.closest, right: nil, sure: r.sure)
     }
 
-    /// English: what the ready reader reads in a clip (nil in Hebrew, or if
-    /// it cannot run). One Core ML model at a time (ModelGate).
-    func stockRead(_ f: Features) async -> String? {
-        guard hasStock else { return nil }
+    /// English: the ready reader in memory (once). The test mode loads it when
+    /// it opens, so that the first reading does not wait for it.
+    @discardableResult
+    func loadStock() async throws -> StockModel {
         if stockTask == nil {
-            CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית")
+            stockState = .loading
+            CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית (פנוי \(Self.freeMB) MB)")
             stockTask = Task.detached(priority: .userInitiated) { try StockModel() }
         }
-        guard let stock = try? await stockTask!.value else {
-            stockTask = nil
-            return nil
+        let mine = stockTask!
+        do {
+            let stock = try await mine.value
+            if stockTask == mine { stockState = .ready }
+            return stock
+        } catch {
+            if stockTask == mine {
+                stockTask = nil
+                stockState = .failed
+            }
+            throw error
         }
+    }
+
+    private func unloadStock() {
+        stockTask = nil
+        stockState = .idle
+    }
+
+    /// What it reads in a clip. One Core ML model at a time (ModelGate).
+    private func stockRead(_ f: Features) async throws -> String {
+        let stock = try await loadStock()
         CrashWatch.shared.doing("הקורא המוכן קורא (\(f.frames) פריימים)")
-        let text = try? await ModelGate.shared.run {
+        defer { CrashWatch.shared.doing("הקורא המוכן סיים") }
+        return try await ModelGate.shared.run {
             try await Task.detached(priority: .userInitiated) { try stock.read(f) }.value
         }
-        CrashWatch.shared.doing("הקורא המוכן סיים")
-        return text
     }
 
     /// Runs MLX work on the CPU while the app is not in front, else on the GPU.
@@ -692,6 +719,8 @@ final class Coach: ObservableObject {
             j = Judgment(date: Date(), version: 0, right: right, model: id)
         } else if let model {
             j = Judgment(date: Date(), version: model.version, right: right)
+        } else if hasStock {
+            j = Judgment(date: Date(), version: 0, right: right, model: Self.stockReader)
         } else {
             return nil
         }
@@ -699,6 +728,9 @@ final class Coach: ObservableObject {
         try? saveJudgments()
         return j
     }
+
+    /// The ready reader's name in the verdicts.
+    static let stockReader = "ready-english"
 
     /// Takes back the last verdict (a wrong tap).
     func undoJudgment(_ j: Judgment) {
@@ -833,6 +865,7 @@ final class Coach: ObservableObject {
     func train(seconds: Double, fromScratch: Bool = false) {
         guard !training, let vault, trainEntries.count >= Self.minToTrain else { return }
         deep?.unload()                                        // training needs the memory
+        unloadStock()
         training = true
         stopFlag.set(false)
         progress = 0

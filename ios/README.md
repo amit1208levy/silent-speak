@@ -50,7 +50,18 @@ well, enough to find the place in a script, and the person corrects the texts).
 English also has a ready reader: the visual model was trained on English, and
 its own decoder and CTC head (`tools/convert_reader.py`, Core ML, on the CPU;
 `StockReader` in LipKit decodes) read English in test mode before the person
-has a model of their own, and next to it once they do. Hebrew never loads it.
+has a model of their own, and next to it once they do. It loads when test mode
+opens, its readings are marked right or wrong like any other's, and it leaves
+the memory with the lip encoder. Hebrew never loads it. On public-domain talks
+by two people (NASA, 22 clips, 364 words) it gets 17% of the words wrong, from
+the lips alone; they speak aloud, and a mouth without a voice moves otherwise,
+so expect more.
+
+The lip encoder runs in Core ML on the CPU too: about a second for a sentence,
+the numbers PyTorch gives (`EnglishTests`, on a Mac), and nothing for iOS to
+prepare. Allowed every chip, it was prepared for the phone's after each update,
+at the same time as the transcriber (minutes), and what those chips made of it
+was never checked.
 
 Mouth crops for a computer: each new recording also keeps its mouth crops
 (`App/SilentSpeak/Mouths.swift`: 96x96 grey per frame, zlib, encrypted in the
@@ -156,7 +167,7 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | Path | What |
 | --- | --- |
 | `LipKit/` | Swift package: the personal model, CTC, training, reading, ranking. Tested against the PyTorch code. |
-| `LipKit/tools/make_fixtures.py` | Writes the PyTorch reference outputs the tests compare with. |
+| `LipKit/tools/make_fixtures.py`, `make_english_fixture.py` | Write the PyTorch reference outputs the tests compare with. |
 | `LipKit/Sources/lipbench` | Learning curve on saved features, to compare with `grid_curve` numbers in Python. |
 | `App/` | The SwiftUI app. `project.yml` generates the Xcode project (XcodeGen). |
 | `scripts/testflight.sh` | Signs the app and uploads it to TestFlight (run by CI). |
@@ -173,7 +184,8 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 - every pull request: LipKit tests on Linux, the encoder converted to Core ML
   and the files for models from a computer made on Linux (kept in the cache
   until what makes them changes), then the app is built for iPhone (unsigned)
-  on macOS with all of it inside;
+  on macOS with all of it inside, and its models are tried on that Mac (the
+  encoder and English's reader have to read a sentence there: `EnglishTests`);
 - every push to `main`, or *Run workflow* in the Actions tab: the app is
   signed and uploaded to TestFlight.
 

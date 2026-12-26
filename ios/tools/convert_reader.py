@@ -12,6 +12,7 @@ Writes, next to the encoder that convert_encoder.py makes:
 - OUT_DIR/en_units.txt: the tokens (SentencePiece pieces), one per line,
   token 1 first; 0 is <blank> and 5048 is <sos>/<eos>.
 Weights in float16. The weights are the encoder's (non-commercial use only).
+On a Mac, EnglishTests (LipKit) compares what comes out with PyTorch.
 """
 import shutil
 import sys
@@ -24,10 +25,9 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from silentspeak.engine import ASSETS, MAX_FRAMES, MIN_FRAMES, LipReader  # noqa: E402
 
-from espnet.nets.pytorch_backend.transformer import attention  # noqa: E402
-import os
-PRECISION = ct.precision.FLOAT16 if os.environ.get("NORMS") != "32" else ct.transform.FP16ComputePrecision(op_selector=lambda op: op.op_type != "layer_norm")
+from convert_encoder import PRECISION  # noqa: E402
 
+from espnet.nets.pytorch_backend.transformer import attention  # noqa: E402
 
 MAX_TOKENS = 128
 

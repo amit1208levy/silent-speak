@@ -22,7 +22,8 @@ struct TeachView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let taught {
                 Label("נשמר: \(taught.entry.text)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                Text("המודל מכיר מעכשיו את המשפט הזה. תגיד אותו שוב ותראה אם הוא מזהה.")
+                Text(reading.personal ? "המודל מכיר מעכשיו את המשפט הזה. תגיד אותו שוב ותראה אם הוא מזהה."
+                     : "זו עוד הקלטה לאימון של מודל אישי לאנגלית.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("בטל את השמירה", role: .destructive) {
                     coach.forget(taught)
@@ -50,11 +51,12 @@ struct TeachView: View {
                 Button {
                     save(text)
                 } label: {
-                    Text("למד את המודל").frame(maxWidth: .infinity, minHeight: 36)
+                    Text(reading.personal ? "למד את המודל" : "שמור לאימון").frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(Coach.textProblem(text, language: coach.language) != nil)
-                Text("ההקלטה תישמר לאימון, מוצפנת ורק בטלפון, והמודל יזהה את המשפט הזה מעכשיו. בלי זה היא לא נשמרת.")
+                Text("ההקלטה תישמר לאימון, מוצפנת ורק בטלפון" + (reading.personal ? ", והמודל יזהה את המשפט הזה מעכשיו" : "")
+                     + ". בלי זה היא לא נשמרת.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if failed { Text("ההקלטה לא נשמרה. נסה שוב.").font(.footnote).foregroundStyle(.red) }
@@ -62,6 +64,8 @@ struct TeachView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+        // The ready reader gets most words right: only the wrong ones to fix.
+        .onAppear { if !right, !reading.personal, text.isEmpty { text = reading.stock ?? "" } }
     }
 
     private func save(_ said: String) {
