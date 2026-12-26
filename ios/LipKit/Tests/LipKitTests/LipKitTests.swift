@@ -369,8 +369,8 @@ private final class Counter: @unchecked Sendable {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().appendingPathComponent("../../../../sentences/he.txt")
         let bank = SentenceBank(text: try String(contentsOf: url, encoding: .utf8))
-        #expect(bank.all.count == 1597)
-        #expect(bank.test.count == 250)
+        #expect(bank.all.count == 1983)
+        #expect(bank.test.count == 307)
         #expect(Array(bank.test.prefix(3)) == ["מתי אנחנו יוצאים", "כואב לי הראש", "אני מתגעגע אליך"])
         #expect(bank.train.count + bank.test.count == bank.all.count)
     }
@@ -714,7 +714,7 @@ private final class Counter: @unchecked Sendable {
     }
 }
 
-@Suite struct EnglishTests {
+@Suite struct EnglishWordsTests {
     static let p = Pronouncer(text: "hello həlɵ\nworld wɝld\nread rɛd\nred rɛd\ni ɐ\nbook bʊk", language: .english)
 
     @Test func wordsAndGuesses() {

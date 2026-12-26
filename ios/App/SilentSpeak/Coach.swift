@@ -54,7 +54,8 @@ final class Coach: ObservableObject {
         let date: Date
         let version: Int
         let right: Bool
-        /// A model from the computer (DeepModels), which has no version here.
+        /// A model from the computer (DeepModels) or the ready reader
+        /// (stockReader), which have no version here.
         var model: String? = nil
     }
 
@@ -144,15 +145,23 @@ final class Coach: ObservableObject {
     private var deepChanges: AnyCancellable?
 
     private var vault: Vault?
-    /// Recordings that have only their mouth crops yet (see teach).
-    private var waiting: [Entry] = []
+    /// Recordings that have only their mouth crops yet: every one starts so,
+    /// and the lip encoder reads it when it is in memory (encodeWaiting).
+    private var waiting: [Entry] = [] {
+        didSet { if preparing { status = "מכין את ההקלטות לאימון: נשארו \(waiting.count)…" } }
+    }
+    private var encoding: Task<Void, Never>?
+    /// Those that it could not read, to try again before a training.
+    private var unread: [Entry] = []
+    /// A training waits for it.
+    private var preparing = false
     private var encoderTask: Task<Encoder, Error>?
-    /// English's ready reader, loaded on first use.
+    /// English's ready reader, in memory while the test mode uses it.
     private var stockTask: Task<StockModel, Error>?
+    @Published private(set) var stockState = DeepModels.State.idle
     /// Whether this language reads with no personal model (English only).
     var hasStock: Bool { language == .english && StockModel.isBundled }
-    /// The reading model loads once per launch; the first launch after an
-    /// install also prepares it for this phone's chip, which can take a minute.
+    /// The reading model loads once per launch, in a few seconds.
     @Published private(set) var encoderReady = false
     @Published private(set) var encoderFailed = false
     private let stopFlag = Flag()
@@ -271,25 +280,40 @@ final class Coach: ObservableObject {
 
     // MARK: recording
 
-    /// Starts loading the encoder (once); recording waits for it.
+    /// The lip encoder, loaded once. What waits for it is read then.
     @discardableResult
-    func loadEncoder() async throws -> Encoder {
-        if encoderTask == nil {
-            CrashWatch.shared.doing("טוען את מודל הקריאה (פנוי \(Self.freeMB) MB)")
-            encoderTask = Task.detached(priority: .userInitiated) {
-                let e = try Encoder()
-                CrashWatch.shared.doing("מודל הקריאה נטען")
-                return e
-            }
+    func loadEncoder() async throws -> Encoder { try await encoder(from: startEncoder()) }
+
+    /// The same when nobody waits for it: it starts before this returns.
+    private func wantEncoder() {
+        let task = startEncoder()
+        Task { _ = try? await encoder(from: task) }
+    }
+
+    private func startEncoder() -> Task<Encoder, Error> {
+        if let encoderTask { return encoderTask }
+        CrashWatch.shared.doing("טוען את מודל הקריאה (פנוי \(Self.freeMB) MB)")
+        let task = Task.detached(priority: .userInitiated) {
+            // It takes 360 MB with ten seconds of lips. After an update
+            // iOS prepares the transcriber, for minutes, in memory too.
+            _ = await Self.waitForMemory(mb: 700, seconds: 300)
+            let e = try Encoder()
+            CrashWatch.shared.doing("מודל הקריאה נטען")
+            return e
         }
+        encoderTask = task
+        return task
+    }
+
+    private func encoder(from task: Task<Encoder, Error>) async throws -> Encoder {
         do {
-            let e = try await encoderTask!.value
+            let e = try await task.value
             encoderReady = true
             encoderFailed = false
             encodeWaiting()
             return e
         } catch {
-            encoderTask = nil
+            if encoderTask == task { encoderTask = nil }
             encoderFailed = true
             throw error
         }
@@ -298,30 +322,35 @@ final class Coach: ObservableObject {
     /// The memory iOS still lets the app take, in MB.
     nonisolated static var freeMB: Int { Int(os_proc_available_memory() >> 20) }
 
-    /// Waits (at most `seconds`) until iOS lets the app take `mb` more, after
-    /// a large model was let go of. Returns what is free then.
+    /// Waits (at most `seconds`) until iOS lets the app take `mb` more, while
+    /// or after another large model holds it. Returns what is free then (0:
+    /// not known).
     nonisolated static func waitForMemory(mb: Int, seconds: Double) async -> Int {
         let until = Date().addingTimeInterval(seconds)
-        while freeMB < mb, Date() < until {
+        while (1..<mb).contains(freeMB), Date() < until {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return freeMB
     }
 
-    /// Lets go of the encoder (it loads again when next needed): an aloud
-    /// session keeps the transcriber in memory instead, and the phone cannot
-    /// hold both (build 97 was closed by iOS at 3.4 GB). Not while clips are
-    /// waiting for it.
     /// Takes over another coach's encoder (the same model for every
     /// language), so that a change of language does not load it again.
     func adoptEncoder(from other: Coach) {
         encoderReady = other.encoderReady                     // also if it was let go of since
         guard encoderTask == nil, let task = other.encoderTask else { return }
         encoderTask = task
+        other.encoderTask = nil
+        wantEncoder()                                         // it may still be loading
     }
 
+    /// Lets go of the encoder (it loads again when next needed): an aloud
+    /// session keeps the transcriber in memory instead, and the phone cannot
+    /// hold both (build 97 was closed by iOS at 3.4 GB). Not while a clip is
+    /// being read. English's ready reader goes with it.
     func unloadEncoder() {
-        guard pending == 0, encoderTask != nil else { return }
+        guard readings == 0 else { return }
+        unloadStock()
+        guard encoderTask != nil else { return }
         encoderTask = nil
         CrashWatch.shared.doing("מודל הקריאה שוחרר")
     }
@@ -344,11 +373,21 @@ final class Coach: ObservableObject {
         case failed(String?, Error)
     }
 
-    /// Clips waiting to be processed (the screen moves on at once).
+    /// Clips not yet saved, or not yet read (the screen moves on at once).
     @Published private(set) var pending = 0 {
-        didSet { holdWhileProcessing() }
+        didSet {
+            holdWhileProcessing()
+            keepAwake()
+        }
     }
+    /// Those being read, one after the other, and the last of them.
+    private var readings = 0
     private var tail: Task<Void, Never>?
+    /// What is being done to read a clip, and since when. The screen says it,
+    /// so that the person can tell where it stopped, if it did.
+    @Published private(set) var step: (what: String, since: Date)?
+    /// The last recording being saved.
+    private var saving: Task<Void, Never>?
     /// The sentences of the clips that are not saved yet.
     private var queued: [String: Int] = [:]
     private var processing: UIBackgroundTaskIdentifier = .invalid
@@ -371,85 +410,105 @@ final class Coach: ObservableObject {
         processing = .invalid
     }
 
-    /// Queues a clip: it is cropped at once (which frees the camera frames),
-    /// then encoded in order; with text it is saved, without it only read.
+    /// The screen stays on meanwhile: a phone that locks itself puts the app
+    /// to sleep, and with it a model that was loading or reading.
+    private func keepAwake() { UIApplication.shared.isIdleTimerDisabled = training || pending > 0 }
+
+    /// Queues a clip; it is cropped at once, which frees the camera frames.
+    /// With text it is saved then and there, by its mouth crops, and the lip
+    /// encoder reads them later: iOS may take minutes to load it, or fail to,
+    /// and no recording may hang on that. Without text it is only read, after
+    /// the clips before it.
     func enqueue(_ clip: Camera.Clip, text: String?, done: @escaping @MainActor (Outcome) -> Void) {
         pending += 1
-        if let text { queued[text, default: 0] += 1 }
-        let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
-        let keep = text != nil && keepMouths
-        let previous = tail
-        tail = Task { @MainActor in
+        guard let text else { return enqueue(reading: clip, done) }
+        queued[text, default: 0] += 1
+        let previous = saving
+        let prepared = Task { try await Coach.prepared(clip) }
+        saving = Task { @MainActor in
             await previous?.value
-            defer {
-                self.pending -= 1
-                if let text, let n = self.queued[text] { self.queued[text] = n > 1 ? n - 1 : nil }
-            }
             do {
-                let c = try await crops.value
-                if text == nil, let deep = self.deep, let id = deep.chosen {
-                    guard !self.training else { return done(.read(nil, nil)) }
-                    let r = try await deep.read(c, with: id, known: self.candidates)
-                    return done(.read(self.shown(r), await Coach.tested(c, nil)))
-                }
-                let encoder = try await self.loadEncoder()
-                let f = try await ModelGate.shared.run {
-                    try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
-                }
-                if let text {
-                    let mouth = keep ? await Coach.packed(c) : nil
-                    done(.saved(try self.add(text: text, features: f, mouth: mouth)))
-                } else {
-                    var r = self.read(f)
-                    if let s = await self.stockRead(f) {
-                        if r == nil { r = Reading(text: "", closest: [], right: nil, personal: false) }
-                        r?.stock = s
-                    }
-                    done(.read(r, await Coach.tested(c, f)))
-                }
+                done(.saved(try self.save(text: text, prepared: try await prepared.value)))
+                if !self.deepInMemory { self.wantEncoder() }
             } catch {
                 done(.failed(text, error))
             }
+            self.pending -= 1
+            if let n = self.queued[text] { self.queued[text] = n > 1 ? n - 1 : nil }
         }
     }
 
-    /// A clip made aloud, ready to save: its features and, when they are
-    /// kept, its packed mouth crops.
-    struct Prepared {
-        let features: Features
-        let mouth: Data?
-    }
-
-    /// A clip made aloud, cut to its mouth crops at once and packed (Mouths)
-    /// while the session goes on; the crops are encoded with prepare(mouth:)
-    /// after the session, once the transcriber has let go of its memory.
-    nonisolated static func mouth(of clip: Camera.Clip) async throws -> Data {
-        try await Task.detached(priority: .userInitiated) { try Mouths.pack(try Coach.crops(clip)) }.value
-    }
-
-    /// Encodes a piece's packed crops (in order with the queue), not saved;
-    /// it is saved with save(text:prepared:) once the text is right.
-    func prepare(mouth: Data) async throws -> Prepared {
-        pending += 1
-        let keep = keepMouths
+    private func enqueue(reading clip: Camera.Clip, _ done: @escaping @MainActor (Outcome) -> Void) {
+        readings += 1
+        let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
         let previous = tail
-        let job = Task { @MainActor () throws -> Prepared in
+        tail = Task { @MainActor in
             await previous?.value
-            defer { self.pending -= 1 }
-            let c = try await Task.detached(priority: .userInitiated) { try Mouths.crops(mouth) }.value
-            let encoder = try await self.loadEncoder()
-            let f = try await ModelGate.shared.run {
-                try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
+            do {
+                self.now("מוצא את הפה בתמונות")
+                done(try await self.outcome(of: try await crops.value))
+            } catch {
+                done(.failed(nil, error))
             }
-            return Prepared(features: f, mouth: keep ? mouth : nil)
+            self.step = nil
+            self.readings -= 1
+            self.pending -= 1
         }
-        tail = Task { _ = try? await job.value }
-        return try await job.value
     }
 
-    /// Saves a clip made aloud, with the text as corrected.
+    private func now(_ what: String) { step = (what, Date()) }
+
+    /// Reads mouth crops with whatever reads in this language.
+    private func outcome(of c: [[UInt8]]) async throws -> Outcome {
+        if let deep, let id = deep.chosen {
+            guard !training else { return .read(nil, nil) }
+            now("המודל קורא את השפתיים")
+            let r = try await deep.read(c, with: id, known: candidates)
+            return .read(shown(r), await Coach.tested(c, nil))
+        }
+        now("טוען את מודל הקריאה")
+        let encoder = try await loadEncoder()
+        now("קורא את השפתיים")
+        let f = try await ModelGate.shared.run {
+            try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
+        }
+        var r = read(f)
+        if hasStock {
+            do {
+                let s = try await stockRead(f)
+                if r == nil { r = Reading(text: "", closest: [], right: nil, personal: false) }
+                r?.stock = s
+            } catch {
+                if r == nil { throw error }                   // else the person's own model did read
+            }
+        }
+        return .read(r, await Coach.tested(c, f))
+    }
+
+    /// A clip cut to its mouth crops and packed (Mouths): what a recording is
+    /// saved with.
+    struct Prepared: Sendable {
+        let mouth: Data
+        let frames: Int
+    }
+
+    nonisolated static func prepared(_ clip: Camera.Clip) async throws -> Prepared {
+        try await Task.detached(priority: .userInitiated) {
+            let c = try Coach.crops(clip)
+            return Prepared(mouth: try Mouths.pack(c), frames: c.count)
+        }.value
+    }
+
+    /// Saves a recording by its mouth crops. If the lip encoder is in memory
+    /// it reads them now, else when it next is.
+    @discardableResult
     func save(text: String, prepared: Prepared) throws -> Entry {
-        try add(text: text, features: prepared.features, mouth: prepared.mouth)
+        let entry = Entry(id: UUID().uuidString, text: text, date: Date(), frames: prepared.frames)
+        try save(entry, rec: nil, mouth: prepared.mouth)
+        waiting.append(entry)
+        refreshWordsSoon()
+        encodeWaiting()
+        return entry
     }
 
     /// Why a text cannot be saved as it is: the model learns the language's
@@ -538,9 +597,7 @@ final class Coach: ObservableObject {
         if let f = clip.features {
             entry = try add(text: text, features: f, mouth: keepMouths ? clip.mouth : nil)
         } else {
-            entry = Entry(id: UUID().uuidString, text: text, date: Date(), frames: clip.frames)
-            try save(entry, rec: nil, mouth: clip.mouth)
-            waiting.append(entry)
+            entry = try save(text: text, prepared: Prepared(mouth: clip.mouth, frames: clip.frames))
             refreshWords()
         }
         return Taught(entry: entry, added: addPhrases(text).added > 0)
@@ -552,36 +609,37 @@ final class Coach: ObservableObject {
         if taught.added { deletePhrase(taught.entry.text) }
     }
 
-    /// Queues the recordings that wait for the lip encoder, now that it is
-    /// in memory (not while a model from the computer is taking its place).
+    /// A model from the computer has the lip encoder's place in memory.
+    private var deepInMemory: Bool { deep.map { $0.state == .loading || $0.state == .ready } ?? false }
+
+    /// Has the lip encoder read the recordings that wait for it, one after
+    /// the other, for as long as it is in memory. A clip of the test mode,
+    /// which the person waits for, goes before them.
     private func encodeWaiting() {
-        guard let vault, !waiting.isEmpty else { return }
-        if let state = deep?.state, state == .loading || state == .ready { return }
-        let todo = waiting
-        waiting = []
-        for e in todo {
-            pending += 1
-            let previous = tail
-            tail = Task { @MainActor in
-                await previous?.value
-                defer { self.pending -= 1 }
-                guard self.entries.contains(e) else { return }            // deleted meanwhile
+        guard let vault, encoding == nil, !waiting.isEmpty else { return }
+        encoding = Task { @MainActor in
+            defer { self.encoding = nil }
+            while !self.waiting.isEmpty, !self.deepInMemory, let task = self.encoderTask {
+                if self.readings > 0 { await self.tail?.value; continue }
+                guard let encoder = try? await task.value else { return }
+                guard self.encoderTask == task, let e = self.waiting.first else { continue }      // let go of meanwhile
+                self.waiting.removeFirst()
+                guard self.entries.contains(e) else { continue }          // deleted meanwhile
                 do {
-                    let encoder = try await self.loadEncoder()
                     let f = try await ModelGate.shared.run {
                         try await Task.detached(priority: .utility) {
                             try vault.read("\(e.id).mouth").map { try encoder.features(try Mouths.crops($0)) }
                         }.value
                     }
-                    guard let f, self.entries.contains(e) else { return }
+                    guard let f, self.entries.contains(e) else { continue }
                     try vault.write(try Recording(id: e.id, text: e.text, date: e.date, features: f).toData(), as: "\(e.id).rec")
                     if !self.keepMouths {                                 // kept until now only for this
                         try? vault.delete("\(e.id).mouth")
                         self.refreshMouths()
                     }
+                    if e.isTest { self.rescoreAll() }
                 } catch {
-                    // Again, the next time the encoder loads.
-                    if self.entries.contains(e) { self.waiting.append(e) }
+                    self.unread.append(e)
                 }
             }
         }
@@ -589,10 +647,17 @@ final class Coach: ObservableObject {
 
     /// Finishes what waits for the lip encoder, before a training.
     func finishWaiting() async {
-        guard !waiting.isEmpty else { return }
+        await saving?.value
+        waiting += unread
+        unread = []
+        guard !waiting.isEmpty || encoding != nil else { return }
         deep?.unload()
+        preparing = true
+        status = "מכין את ההקלטות לאימון…"
         _ = try? await loadEncoder()
-        await tail?.value
+        await encoding?.value
+        preparing = false
+        status = ""
     }
 
     /// What the model reads in a clip, without keeping it: the letters it
@@ -618,24 +683,47 @@ final class Coach: ObservableObject {
         Reading(text: pronouncer?.shown(r.sounds) ?? r.sounds, sounds: true, free: r.free, closest: r.closest, right: nil, sure: r.sure)
     }
 
-    /// English: what the ready reader reads in a clip (nil in Hebrew, or if
-    /// it cannot run). One Core ML model at a time (ModelGate).
-    func stockRead(_ f: Features) async -> String? {
-        guard hasStock else { return nil }
+    /// English: the ready reader in memory (once). The test mode loads it when
+    /// it opens, so that the first reading does not wait for it.
+    @discardableResult
+    func loadStock() async throws -> StockModel {
         if stockTask == nil {
-            CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית")
-            stockTask = Task.detached(priority: .userInitiated) { try StockModel() }
+            stockState = .loading
+            CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית (פנוי \(Self.freeMB) MB)")
+            stockTask = Task.detached(priority: .userInitiated) {
+                _ = await Self.waitForMemory(mb: 300, seconds: 300)
+                return try StockModel()
+            }
         }
-        guard let stock = try? await stockTask!.value else {
-            stockTask = nil
-            return nil
+        let mine = stockTask!
+        do {
+            let stock = try await mine.value
+            if stockTask == mine { stockState = .ready }
+            return stock
+        } catch {
+            if stockTask == mine {
+                stockTask = nil
+                stockState = .failed
+            }
+            throw error
         }
+    }
+
+    private func unloadStock() {
+        stockTask = nil
+        stockState = .idle
+    }
+
+    /// What it reads in a clip. One Core ML model at a time (ModelGate).
+    private func stockRead(_ f: Features) async throws -> String {
+        now("טוען את הקורא לאנגלית")
+        let stock = try await loadStock()
+        now("כותב את המילים")
         CrashWatch.shared.doing("הקורא המוכן קורא (\(f.frames) פריימים)")
-        let text = try? await ModelGate.shared.run {
+        defer { CrashWatch.shared.doing("הקורא המוכן סיים") }
+        return try await ModelGate.shared.run {
             try await Task.detached(priority: .userInitiated) { try stock.read(f) }.value
         }
-        CrashWatch.shared.doing("הקורא המוכן סיים")
-        return text
     }
 
     /// Runs MLX work on the CPU while the app is not in front, else on the GPU.
@@ -692,6 +780,8 @@ final class Coach: ObservableObject {
             j = Judgment(date: Date(), version: 0, right: right, model: id)
         } else if let model {
             j = Judgment(date: Date(), version: model.version, right: right)
+        } else if hasStock {
+            j = Judgment(date: Date(), version: 0, right: right, model: Self.stockReader)
         } else {
             return nil
         }
@@ -699,6 +789,9 @@ final class Coach: ObservableObject {
         try? saveJudgments()
         return j
     }
+
+    /// The ready reader's name in the verdicts.
+    static let stockReader = "ready-english"
 
     /// Takes back the last verdict (a wrong tap).
     func undoJudgment(_ j: Judgment) {
@@ -767,6 +860,7 @@ final class Coach: ObservableObject {
         judgments = []
         phrases = []
         waiting = []
+        unread = []
         model = nil
         words = nil
         wordsKey = ""
@@ -787,7 +881,7 @@ final class Coach: ObservableObject {
         exported = 0
         // A locked phone's recordings cannot be read.
         UIApplication.shared.isIdleTimerDisabled = true
-        defer { UIApplication.shared.isIdleTimerDisabled = training }
+        defer { keepAwake() }
         return try await Task.detached(priority: .userInitiated) { [weak self] in
             try Mouths.export(es, language: language, from: vault) { done in
                 if done % 10 == 0 { Task { @MainActor in self?.exported = done } }
@@ -795,9 +889,11 @@ final class Coach: ObservableObject {
         }.value
     }
 
-    /// Deletes the kept mouth crops; the recordings themselves stay.
+    /// Deletes the kept mouth crops; the recordings themselves stay (one that
+    /// the lip encoder has not read yet is nothing but its crops, and keeps them).
     func deleteMouths() {
-        for n in vault?.names(suffix: ".mouth") ?? [] { try? vault?.delete(n) }
+        let read = Set((vault?.names(suffix: ".rec") ?? []).map { $0.dropLast(4) })
+        for n in vault?.names(suffix: ".mouth") ?? [] where read.contains(n.dropLast(6)) { try? vault?.delete(n) }
         refreshMouths()
     }
 
@@ -833,11 +929,12 @@ final class Coach: ObservableObject {
     func train(seconds: Double, fromScratch: Bool = false) {
         guard !training, let vault, trainEntries.count >= Self.minToTrain else { return }
         deep?.unload()                                        // training needs the memory
+        unloadStock()
         training = true
         stopFlag.set(false)
         progress = 0
         status = "טוען הקלטות…"
-        UIApplication.shared.isIdleTimerDisabled = true
+        keepAwake()
         let train = trainEntries, test = testEntries
         let devIDs = Set(train.count >= 50 ? train.map(\.id).filter(Split.isDev) : [])
         let pronouncer = pronouncer
@@ -960,8 +1057,8 @@ final class Coach: ObservableObject {
                     (bg as? BackgroundTraining)?.finish(success: result != nil)
                 }
                 guard let self else { return }
-                UIApplication.shared.isIdleTimerDisabled = false
                 self.training = false
+                self.keepAwake()
                 if self.gpuNeedsClearing, !self.away.isSet {
                     self.gpuNeedsClearing = false
                     Compute.clearStaleErrors(gpu: true)

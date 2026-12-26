@@ -178,7 +178,7 @@ struct RecordView: View {
         }
         .onAppear {
             if mode.aloud { voiceOn() }
-            if mode == .test { useDeep() }
+            if mode == .test { useReader() }
             script = Script(text: scriptText)
             camera.showMouth = showMouth
             camera.showPoints = showPoints
@@ -205,13 +205,15 @@ struct RecordView: View {
             clearReading()
             last = nil
             sentence = m == .train ? coach.prompt(test: false) : ""
+            // The transcriber takes a gigabyte that only the aloud modes need.
+            let freed = m.aloud ? nil : transcriber.unload()
             if m.aloud { voiceOn() } else { camera.disableAudio() }
-            if m == .test { useDeep() } else if m == .train { leaveDeep() }
+            if m == .test { useReader(after: freed) } else if m == .train { leaveDeep() }
         }
         .onChange(of: coach.deep?.chosen) { _, chosen in
             clearReading()
             guard mode == .test else { return }
-            if chosen != nil { useDeep() } else { Task { try? await coach.loadEncoder() } }
+            if chosen != nil { useReader() } else { Task { try? await coach.loadEncoder() } }
         }
         .onChange(of: scriptText) { _, t in
             script = Script(text: t)
@@ -444,11 +446,12 @@ struct RecordView: View {
             if let tested, let reading {
                 TeachView(clip: tested, reading: reading, right: verdict.right, taught: $taught)
             }
-        } else if coach.model != nil || deepModel != nil {
+        } else if coach.model != nil || deepModel != nil || reading?.stock != nil {
             // What the model wrote is what counts: reading anything is the aim.
             // The closest sentence from the list only when there is no such
             // text, or when the model is sure of it (ReadingView).
             Text(reading?.sure == true ? "זה המשפט שאמרת?"
+                 : reading?.personal == false ? "מה שהקורא כתב נכון, כל המשפט?"
                  : reading?.free?.isEmpty == false ? "מה שהמודל כתב נכון, כל המשפט?" : "המשפט מהרשימה נכון?")
                 .font(.headline)
             HStack(spacing: 12) {
@@ -476,10 +479,11 @@ struct RecordView: View {
         } else if coach.canRecord, coach.encoderFailed {
             Button("לא הצלחתי לטעון את מודל הקריאה. לנסות שוב") { Task { try? await coach.loadEncoder() } }
                 .font(.footnote)
+            if mode != .test { Text("ההקלטות נשמרות גם בלעדיו.").font(.footnote).foregroundStyle(.secondary) }
         } else if coach.canRecord, !coach.encoderReady {
             HStack(spacing: 8) {
                 ProgressView()
-                Text("מכין את מודל הקריאה… בפעם הראשונה אחרי התקנה זה יכול לקחת עד דקה.")
+                Text("מכין את מודל הקריאה…" + (mode == .test ? "" : " אפשר להקליט בינתיים, הכול נשמר."))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -499,7 +503,7 @@ struct RecordView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 } else if deep.state == .failed {
-                    Button("לא הצלחתי לטעון את המודל. לנסות שוב") { useDeep() }.font(.footnote)
+                    Button("לא הצלחתי לטעון את המודל. לנסות שוב") { useReader() }.font(.footnote)
                 }
             } else if let m = coach.metrics.last {
                 let v = coach.verdicts(version: m.version)
@@ -507,8 +511,9 @@ struct RecordView: View {
                      + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : ""))
                     .font(.footnote).foregroundStyle(.secondary)
             } else if coach.hasStock {
-                Text("עוד אין מודל אישי לאנגלית: בינתיים קורא מוכן, שלא אומן עליך, קורא מה שאתה אומר. "
-                     + "כדי שיהיה גם מודל אישי, הקלט לפחות \(Coach.minToTrain) משפטים ואמן. יש כרגע \(coach.trainEntries.count).")
+                let v = coach.verdicts(model: Coach.stockReader)
+                Text("קורא מוכן, שלא אומן עליך" + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : "")
+                     + ". כדי שיהיה גם מודל אישי, הקלט לפחות \(Coach.minToTrain) משפטים ואמן. יש כרגע \(coach.trainEntries.count).")
                     .font(.footnote).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             } else {
@@ -518,6 +523,17 @@ struct RecordView: View {
                     .multilineTextAlignment(.center)
             }
         }
+        if mode == .test, coach.hasStock {
+            if coach.stockState == .loading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("טוען את הקורא לאנגלית… מיד אחרי עדכון זה יכול לקחת כמה דקות.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } else if coach.stockState == .failed {
+                Button("לא הצלחתי לטעון את הקורא לאנגלית. לנסות שוב") { useReader() }.font(.footnote)
+            }
+        }
         if coach.training {
             Text("המודל מתאמן עכשיו; הקריאה תחזור בסוף האימון.").font(.footnote).foregroundStyle(.secondary)
         }
@@ -525,6 +541,13 @@ struct RecordView: View {
             HStack(spacing: 6) {
                 ProgressView()
                 Text("מעבד ברקע: \(coach.pending)").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let step = coach.step {
+                TimelineView(.periodic(from: step.since, by: 1)) { now in
+                    let seconds = Int(now.date.timeIntervalSince(step.since))
+                    Text(step.what + "…" + (seconds < 3 ? "" : " \(seconds) שניות"))
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }
         }
         if mode.aloud, camera.recording {
@@ -556,9 +579,18 @@ struct RecordView: View {
         Task { try? await transcriber.load() }
     }
 
-    /// The model from the computer in memory, if it is the one that reads, and
-    /// the other large models out of it.
-    private func useDeep() {
+    /// What reads in the test mode in memory before the first clip: English's
+    /// ready reader, or the model from the computer if it is the one chosen,
+    /// with the other large models out of it.
+    private func useReader(after freed: Task<Void, Never>? = nil) {
+        if coach.hasStock, !coach.training {
+            let freed = freed ?? transcriber.unload()
+            Task {
+                await freed?.value
+                _ = try? await coach.loadEncoder()
+                _ = try? await coach.loadStock()
+            }
+        }
         guard let deep = coach.deep, let id = deep.chosen, !coach.training else { return }
         coach.unloadEncoder()
         transcriber.unload()
@@ -707,7 +739,7 @@ struct RecordView: View {
                 readingFor = nil
                 if r == nil { message = "אין עדיין מודל לקריאה." }
             case let .failed(t, error):
-                message = Self.failure(error, text: t)
+                message = Self.failure(error, text: t, reading: t == nil)
                 // The same sentence again (unless another one is being said).
                 if (error as? Coach.Failure) == .leftOut, let t, m == .train, !camera.recording { sentence = t }
             }
@@ -716,8 +748,8 @@ struct RecordView: View {
 }
 
 extension RecordView {
-    /// Why a clip was not saved, for the person.
-    static func failure(_ error: Error, text: String?) -> String {
+    /// Why a clip was not saved, or not read, for the person.
+    static func failure(_ error: Error, text: String?, reading: Bool = false) -> String {
         let what = text.map { "\"\($0)\": " } ?? ""
         if (error as? Coach.Failure) == .noFace {
             return what + "לא נמצאו פנים בהקלטה. נסה שוב מול המצלמה."
@@ -725,7 +757,7 @@ extension RecordView {
             return "ההקלטה נפסלה ולא נשמרה: בחלק גדול ממנה הפה לא נראה טוב. נסה שוב."
         } else if (error as? Coach.Failure) == .tooShort || (error as? Encoder.Failure) == .tooShort {
             return what + "קצר מדי."
-        } else if error is DeepModels.Failure {
+        } else if reading {
             return "המודל לא הצליח לקרוא את ההקלטה. נסה שוב."
         } else if (error as? CocoaError)?.code == .fileWriteOutOfSpace {
             return what + "ההקלטה לא נשמרה: אין מספיק מקום פנוי בטלפון."
@@ -742,7 +774,7 @@ extension RecordView {
         let sound = clip.audio
         Task {
             do {
-                d.mouth = try await Coach.mouth(of: clip)
+                d.prepared = try await Coach.prepared(clip)
             } catch {
                 d.failure = Self.failure(error, text: nil)
             }
@@ -799,33 +831,21 @@ extension RecordView {
             message = "לא שמעתי דיבור. דבר בקול, ונסה שוב."
         } else {
             reviewing = true
-            encodeTalk(talk.drafts)
+            swapModels(after: talk.drafts)
         }
     }
 
-    /// Once every piece is transcribed and cropped, lets go of the
-    /// transcriber and encodes the pieces' crops: the phone cannot hold the
-    /// transcriber and the lip encoder at once (build 97 was closed by iOS
-    /// at 3.4 GB while both were in memory). The next session loads the
-    /// transcriber again.
-    func encodeTalk(_ drafts: [VoiceDraft]) {
+    /// Once every piece is transcribed, the lip encoder takes the
+    /// transcriber's place, to read the pieces that are saved: the phone
+    /// cannot hold both at once (build 97 was closed by iOS at 3.4 GB while
+    /// both were in memory). The next session loads the transcriber again.
+    func swapModels(after drafts: [VoiceDraft]) {
         Task {
-            while drafts.contains(where: { $0.transcribing || ($0.mouth == nil && $0.failure == nil) }) {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
+            while drafts.contains(where: \.transcribing) { try? await Task.sleep(nanoseconds: 200_000_000) }
             await transcriber.unload()?.value
             // iOS takes a moment to give back what the transcriber held.
-            let free = await Coach.waitForMemory(mb: 1600, seconds: 5)
-            CrashWatch.shared.doing("מכין את הווידאו של \(drafts.count) קטעים (פנוי \(free) MB)")
-            for d in drafts where d.prepared == nil && d.failure == nil {
-                // Thrown away meanwhile (the whole talk, or this piece).
-                guard talk.drafts.contains(where: { $0 === d }), let m = d.mouth else { continue }
-                do {
-                    d.prepared = try await coach.prepare(mouth: m)
-                } catch {
-                    d.failure = Self.failure(error, text: nil)
-                }
-            }
+            _ = await Coach.waitForMemory(mb: 1600, seconds: 5)
+            _ = try? await coach.loadEncoder()
         }
     }
 
@@ -887,9 +907,7 @@ final class VoiceDraft: ObservableObject, Identifiable {
     @Published var transcribing = true
     /// Something to tell about the transcription (no sound, failed).
     @Published var note: String?
-    /// The piece's mouth crops, packed (Mouths), until they are encoded.
-    var mouth: Data?
-    /// The piece, ready to save (nil while it is being prepared).
+    /// The piece, ready to save (nil while it is being cut to its mouth crops).
     @Published var prepared: Coach.Prepared?
     /// Why the piece cannot be saved (the mouth was not seen well, …).
     @Published var failure: String?
@@ -1115,7 +1133,7 @@ struct ReadingView: View {
             }
             // English: the ready reader, trained on English talks, not on this person.
             if let stock = reading.stock {
-                Text(reading.personal ? "הקורא המוכן (בלי אימון) כתב:" : "הקורא המוכן כתב (עוד אין מודל אישי):")
+                Text(reading.personal ? "הקורא המוכן (בלי אימון) כתב:" : "הקורא המוכן כתב:")
                     .font(.footnote).foregroundStyle(.secondary)
                 Text(stock.isEmpty ? "—" : stock)
                     .font(reading.personal ? .headline : (big ? .title.bold() : .title3.bold()))

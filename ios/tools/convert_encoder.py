@@ -4,6 +4,7 @@ Run from the repository root:  python ios/tools/convert_encoder.py OUT_DIR
 Writes OUT_DIR/LipEncoder.mlpackage: input "mouth" (1, 1, T, 88, 88) float,
 the normalised mouth crops (see MouthCrop.encoderInput); output "features"
 (1, T, 768). T is 8 to 500 frames at 25 per second. Weights in float16.
+On a Mac, EnglishTests (LipKit) compares what comes out with PyTorch.
 
 The weights are downloaded from the authors' Hugging Face space (about 1 GB)
 and are for non-commercial use only.
@@ -17,6 +18,11 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from silentspeak.engine import MAX_FRAMES, MIN_FRAMES, LipReader  # noqa: E402
+
+
+# 16 bits, but for the layer norms: some of what goes into them is over 256,
+# up to 2,500, and its square does not fit in 16 bits (65,504 at most).
+PRECISION = ct.transform.FP16ComputePrecision(op_selector=lambda op: op.op_type != "layer_norm")
 
 
 class Encoder(torch.nn.Module):
@@ -49,7 +55,7 @@ def main(out_dir: str) -> None:
                               dtype=np.float32)],
         outputs=[ct.TensorType(name="features")],
         minimum_deployment_target=ct.target.iOS17,
-        compute_precision=ct.precision.FLOAT16,
+        compute_precision=PRECISION,
     )
     model.short_description = "Auto-AVSR visual encoder (LRS3): mouth crops to 768 features per frame. Non-commercial use only."
     model.save(str(out / "LipEncoder.mlpackage"))
