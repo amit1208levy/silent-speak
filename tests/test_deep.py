@@ -7,6 +7,7 @@ import random
 import stat
 import zipfile
 
+import cv2
 import numpy as np
 import pytest
 import torch
@@ -156,7 +157,8 @@ def test_a_model_moves_to_another_computer(taught, tmp_path, monkeypatch):
     monkeypatch.setattr(deep, "MODEL", tmp_path / "deep" / "he.bin")
     asked = []
     monkeypatch.setattr(deep, "ready", asked.append)
-    monkeypatch.setattr(deep, "read_export", lambda path, vowels: [Clip(np.zeros((9, 96, 96), np.uint8), "מים", ["majim"], k > 24) for k in range(30)])
+    monkeypatch.setattr(deep, "read_export", lambda path, vowels: [
+        Clip(np.zeros((9, 96, 96), np.uint8), "מים", ["majim"], k > 24, f"{path}, second {k}") for k in range(30)])
     monkeypatch.setattr(sounds, "vowelizer", lambda: None)
     monkeypatch.setattr(deep, "train", lambda clips, encoder, **_: {**person(taught[0]), "about": {"clips": len(clips), "minutes": 1.0}})
     deep.main(["train", "export.zip", "--to", str(tmp_path / "model.pt")])
@@ -321,6 +323,33 @@ def test_reads_an_export(tmp_path):
     export(tmp_path / "bad.zip", [({**c, "file": "a.npy", "frames": 61}, x)])
     with pytest.raises(ValueError):
         deep.read_export(tmp_path / "bad.zip")
+    # Another export with the same recording in it, and a later one.
+    later = {**c, "file": "c.npy", "date": "2026-01-02T00:00:00Z"}
+    export(tmp_path / "later.zip", [(c, x), (later, x)])
+    both = deep.read_exports([tmp_path / "e.zip", tmp_path / "later.zip"])
+    assert [k.date[:10] for k in both] == ["2026-01-01", "2026-01-02"]
+
+
+def test_reads_the_crops_out_of_a_picture(tmp_path):
+    """As the app writes them now: sixteen in a row, the last row filled up."""
+    y, x = np.mgrid[:96, :96]
+    crops = np.stack([np.uint8(120 + 60 * np.sin(x / 9 + k) * np.cos(y / 11 - k)) for k in range(20)])
+    tiles = np.concatenate([crops, np.repeat(crops[-1:], 12, 0)])
+    sheet = np.concatenate([np.concatenate(list(tiles[r * 16:r * 16 + 16]), 1) for r in range(2)])
+    c = {"date": "2026-01-01T00:00:00Z", "file": "a.jpg", "frames": 20, "language": "he", "test": False, "text": "אני רוצה מים"}
+
+    def write(name, c, sheet):
+        with zipfile.ZipFile(tmp_path / name, "w") as z:
+            z.writestr("recordings/a.jpg", cv2.imencode(".jpg", sheet, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes())
+            z.writestr("recordings/clips.json", json.dumps([c]))
+        return tmp_path / name
+
+    clip, = deep.read_export(write("e.zip", c, sheet))
+    assert clip.crops.shape == crops.shape and np.abs(clip.crops.astype(int) - crops).max() < 12
+    for name, wrong, picture in [("few.zip", {**c, "frames": 16}, sheet), ("many.zip", {**c, "frames": 33}, sheet),
+                                 ("size.zip", c, sheet[:, :100]), ("colour.zip", c, np.dstack([sheet] * 3))]:
+        with pytest.raises(ValueError):
+            deep.read_export(write(name, wrong, picture))
 
 
 # ---------------------------------------------------------------- the language model

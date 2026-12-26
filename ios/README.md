@@ -19,7 +19,9 @@ types it. The clip becomes a recording like any other, for the next training
 on the phone or on a computer, and the sentence joins the person's own
 sentences (`phrases.json`, encrypted in the vault), which every model picks
 from, from then on. They can also be typed in, many at once ("המשפטים שלי" on
-the Test tab and in the Train tab), without recording them. A known sentence is
+the Test tab and in the Train tab), without recording them. A pasted article
+is cut into its sentences there, and the Recording tab asks for them in their
+order: a text of one's own to record without a voice. A known sentence is
 picked out far more surely than any other sentence is read. The phone does not
 hold the lip encoder beside a model from a computer, so what such a model read
 is saved with its mouth crops alone, and the encoder reads them when it is next
@@ -54,11 +56,16 @@ Mouth crops for a computer: each new recording also keeps its mouth crops
 (`App/SilentSpeak/Mouths.swift`: 96x96 grey per frame, zlib, encrypted in the
 vault like the rest; a switch in the Train tab turns this off), so that more of
 the reading model than the phone can train (its top layers) can later be
-trained on a computer. "Export to a computer" there writes one zip, not
-encrypted, of `clips.json` and a NumPy file per recording, offered through the
-share sheet (AirDrop, Files) and deleted from the phone once that closes;
-`tools/read_export.py` reads it, and `python -m silentspeak.deep train` makes a
-deep Hebrew model from it (see the main README).
+trained on a computer. "Export to a computer" there writes a zip, not
+encrypted, of `clips.json` and a picture per recording: its crops side by side
+in one grey JPEG (`LipKit/.../MouthSheet.swift`), a fifth of their size in the
+vault, about 2.5 MB for a minute of speech. Each is opened again and compared
+with the crops before it is trusted. What would make a file of more than 90 MB
+goes into another. The files are offered through the share sheet (AirDrop,
+Files) and deleted from the phone once that closes; `tools/read_export.py`
+reads them (and those of older versions), and `python -m silentspeak.deep train
+EXPORT.zip [MORE.zip ..]` makes a deep Hebrew model from them (see the main
+README).
 
 Models from a computer: the Test tab can read with such a deep model, which
 reads far better than the ones trained on the phone.

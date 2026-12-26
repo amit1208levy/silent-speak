@@ -16,7 +16,21 @@ final class Coach: ObservableObject {
         let text: String
         let date: Date
         let frames: Int
-        var isTest: Bool { Split.isTestSentence(text) }
+        /// Worked out once: it is asked of thousands of recordings at a time.
+        let isTest: Bool
+
+        init(id: String, text: String, date: Date, frames: Int) {
+            (self.id, self.text, self.date, self.frames) = (id, text, date, frames)
+            isTest = Split.isTestSentence(text)
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, text, date, frames }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(id: try c.decode(String.self, forKey: .id), text: try c.decode(String.self, forKey: .text),
+                      date: try c.decode(Date.self, forKey: .date), frames: try c.decode(Int.self, forKey: .frames))
+        }
     }
 
     struct Metrics: Codable, Identifiable {
@@ -89,7 +103,20 @@ final class Coach: ObservableObject {
     private var words: WordModel?
     private var wordsKey = ""
     private var wordsTask: Task<Void, Never>?
-    @Published private(set) var entries: [Entry] = []
+    private var wordsSoon: Task<Void, Never>?
+    @Published private(set) var entries: [Entry] = [] {
+        didSet {
+            // Usually one more at the end: the others are not counted again.
+            if entries.count == oldValue.count + 1, entries.dropLast() == oldValue[...], let new = entries.last {
+                if !new.isTest { shownPairs.add(new.text) }
+            } else {
+                shownPairs = Coverage(texts: trainEntries.map(\.text))
+            }
+        }
+    }
+    /// The letter pairs in the training recordings.
+    private var shownPairs = Coverage()
+    private lazy var bankPairs = Set(bank.train.flatMap(Coverage.pairs))
     @Published private(set) var metrics: [Metrics] = []
     @Published private(set) var judgments: [Judgment] = []
     /// Sentences of the person's own for the models to recognise, besides the
@@ -108,6 +135,8 @@ final class Coach: ObservableObject {
     }
     /// Recordings whose mouth crops are kept, and their size.
     @Published private(set) var mouths: (count: Int, bytes: Int64) = (0, 0)
+    /// How many recordings the export being made has gone through.
+    @Published private(set) var exported = 0
 
     /// Models from the computer (Hebrew only). What changes in them is a
     /// change here, for the screens.
@@ -185,26 +214,26 @@ final class Coach: ObservableObject {
     // MARK: prompts
 
     /// The next sentence to record, of the right kind: the person's own that
-    /// were never recorded come first; then one of the least-recorded of all.
-    /// For training, of those the one that adds the most letter pairs the
-    /// recordings do not show yet (see Coverage).
+    /// were never recorded come first, in their order (they may be a text to
+    /// read), each after the one just said or skipped; then one of the
+    /// least-recorded of all. For training, of those the one that adds the
+    /// most letter pairs the recordings do not show yet (see Coverage).
     func prompt(test: Bool, skip: String = "") -> String {
         let own = phrases.filter { Split.isTestSentence($0) == test && $0 != skip }
         var counts = queued
         for e in entries where e.isTest == test { counts[e.text, default: 0] += 1 }
-        let new = own.filter { counts[$0] == nil }
-        let pool = new.isEmpty ? own + (test ? bank.test : bank.train).filter { $0 != skip } : new
+        if let first = own.first(where: { counts[$0] == nil }) {
+            let after = phrases.drop { $0 != skip }
+            return after.first { $0 != skip && counts[$0] == nil && Split.isTestSentence($0) == test } ?? first
+        }
+        let pool = own + (test ? bank.test : bank.train).filter { $0 != skip }
         var rng = SystemRandomNumberGenerator()
-        let coverage = test ? Coverage() : Coverage(texts: trainEntries.map(\.text))
-        return coverage.pick(pool, recorded: counts, best: test ? pool.count : 5, using: &rng) ?? ""
+        return (test ? Coverage() : shownPairs).pick(pool, recorded: counts, best: test ? pool.count : 5, using: &rng) ?? ""
     }
 
     /// Letter pairs in the training sentences: how many the training
     /// recordings show, out of all.
-    var pairCoverage: (covered: Int, total: Int) {
-        let all = Set(bank.train.flatMap(Coverage.pairs))
-        return (Coverage(texts: trainEntries.map(\.text)).covered(all), all.count)
-    }
+    var pairCoverage: (covered: Int, total: Int) { (shownPairs.covered(bankPairs), bankPairs.count) }
 
     /// What reading chooses from: the bank, the sentences the person added
     /// and their own training sentences, one of each; never the text of a test
@@ -216,11 +245,12 @@ final class Coach: ObservableObject {
 
     // MARK: the person's own sentences
 
-    /// Adds sentences, one a line. Returns how many were new, and the lines
-    /// that the models cannot read as they are (see textProblem).
+    /// Adds sentences, one a line; a long line, as a pasted text has, is cut
+    /// into its sentences. Returns how many were new, and those that the
+    /// models cannot read as they are (see textProblem).
     @discardableResult
     func addPhrases(_ text: String) -> (added: Int, refused: [String]) {
-        let lines = SentenceBank(text: text).all
+        let lines = SentenceBank(text: SentenceBank.sentences(in: text).joined(separator: "\n")).all
         let known = Set((bank.all + phrases).map(TextNorm.normalize))
         let good = lines.filter { Self.textProblem($0, language: language) == nil }
         let new = good.filter { !known.contains(TextNorm.normalize($0)) }
@@ -309,7 +339,7 @@ final class Coach: ObservableObject {
 
     /// The outcome of one queued clip.
     enum Outcome {
-        case saved(Entry, Reading?)
+        case saved(Entry)
         case read(Reading?, Tested?)
         case failed(String?, Error)
     }
@@ -368,9 +398,7 @@ final class Coach: ObservableObject {
                 }
                 if let text {
                     let mouth = keep ? await Coach.packed(c) : nil
-                    let reading = try self.add(text: text, features: f, mouth: mouth)
-                    guard let entry = self.entries.last else { throw Failure.noEncoder }
-                    done(.saved(entry, reading))
+                    done(.saved(try self.add(text: text, features: f, mouth: mouth)))
                 } else {
                     var r = self.read(f)
                     if let s = await self.stockRead(f) {
@@ -421,9 +449,7 @@ final class Coach: ObservableObject {
 
     /// Saves a clip made aloud, with the text as corrected.
     func save(text: String, prepared: Prepared) throws -> Entry {
-        _ = try add(text: text, features: prepared.features, mouth: prepared.mouth)
-        guard let entry = entries.last else { throw Failure.noEncoder }
-        return entry
+        try add(text: text, features: prepared.features, mouth: prepared.mouth)
     }
 
     /// Why a text cannot be saved as it is: the model learns the language's
@@ -459,19 +485,28 @@ final class Coach: ObservableObject {
         await Task.detached(priority: .utility) { try? Mouths.pack(crops) }.value
     }
 
-    /// Saves a recording (with its mouth crops, when given) and, when there
-    /// is a model, says what it read.
-    func add(text: String, features: Features, mouth: Data? = nil) throws -> Reading? {
+    /// Saves a recording (with its mouth crops, when given). Nothing slow is
+    /// done here: the next sentence may already be being recorded.
+    @discardableResult
+    func add(text: String, features: Features, mouth: Data? = nil) throws -> Entry {
         guard let vault else { throw Failure.noEncoder }
         let r = Recording(text: text, features: features)
-        try vault.write(try r.toData(), as: "\(r.id).rec")
-        if let mouth, (try? vault.write(mouth, as: "\(r.id).mouth")) != nil { refreshMouths() }
-        entries.append(Entry(id: r.id, text: r.text, date: r.date, frames: features.frames))
+        // Both or neither: a full phone would else leave out the crops, which
+        // are the most of it, and nobody would know.
+        if let mouth { try vault.write(mouth, as: "\(r.id).mouth") }
+        do {
+            try vault.write(try r.toData(), as: "\(r.id).rec")
+        } catch {
+            try? vault.delete("\(r.id).mouth")
+            throw error
+        }
+        if let mouth { mouths = (mouths.count + 1, mouths.bytes + Int64(mouth.count)) }
+        let entry = Entry(id: r.id, text: r.text, date: r.date, frames: features.frames)
+        entries.append(entry)
         try saveIndex()
-        let reading = read(features, truth: r.isTest ? text : nil)
-        refreshWords()
+        refreshWordsSoon()
         if r.isTest { rescoreAll() }
-        return reading
+        return entry
     }
 
     /// What was learned from a clip of the test mode.
@@ -492,10 +527,11 @@ final class Coach: ObservableObject {
     func teach(_ text: String, _ clip: Tested) throws -> Taught {
         let text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard let vault, Self.textProblem(text, language: language) == nil else { throw Failure.noEncoder }
+        let entry: Entry
         if let f = clip.features {
-            _ = try add(text: text, features: f, mouth: keepMouths ? clip.mouth : nil)
+            entry = try add(text: text, features: f, mouth: keepMouths ? clip.mouth : nil)
         } else {
-            let entry = Entry(id: UUID().uuidString, text: text, date: Date(), frames: clip.frames)
+            entry = Entry(id: UUID().uuidString, text: text, date: Date(), frames: clip.frames)
             try vault.write(clip.mouth, as: "\(entry.id).mouth")
             entries.append(entry)
             try saveIndex()
@@ -503,7 +539,6 @@ final class Coach: ObservableObject {
             refreshMouths()
             refreshWords()
         }
-        guard let entry = entries.last else { throw Failure.noEncoder }
         return Taught(entry: entry, added: addPhrases(text).added > 0)
     }
 
@@ -633,6 +668,16 @@ final class Coach: ObservableObject {
         }
     }
 
+    /// The same once no sentence was saved for some seconds: while one is
+    /// recorded after the other, nothing reads.
+    private func refreshWordsSoon() {
+        wordsSoon?.cancel()
+        wordsSoon = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if !Task.isCancelled { self?.refreshWords() }
+        }
+    }
+
     // MARK: the person's verdicts
 
     /// Keeps the person's verdict on what the model of the test mode just read.
@@ -731,12 +776,18 @@ final class Coach: ObservableObject {
 
     func refreshMouths() { mouths = vault?.usage(suffix: ".mouth") ?? (0, 0) }
 
-    /// Every recording's mouth crops in one zip, to share (see Mouths.export).
-    func exportMouths() async throws -> (url: URL, count: Int) {
+    /// Every recording's mouth crops, to share (see Mouths.export).
+    func exportMouths() async throws -> Mouths.Exported {
         guard let vault else { throw Failure.noEncoder }
         let es = entries, language = language
-        return try await Task.detached(priority: .userInitiated) {
-            try Mouths.export(es, language: language, from: vault)
+        exported = 0
+        // A locked phone's recordings cannot be read.
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = training }
+        return try await Task.detached(priority: .userInitiated) { [weak self] in
+            try Mouths.export(es, language: language, from: vault) { done in
+                if done % 10 == 0 { Task { @MainActor in self?.exported = done } }
+            }
         }.value
     }
 

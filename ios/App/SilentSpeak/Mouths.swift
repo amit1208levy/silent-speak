@@ -68,39 +68,87 @@ enum Mouths {
         let language: String
     }
 
-    /// Writes every recording that has its mouth crops into one zip in the
-    /// app's temporary folder: clips.json (texts) and one .npy per recording.
-    /// The zip is not encrypted; it is deleted when sharing is over (and at
-    /// the next launch, if the app was closed meanwhile).
-    static func export(_ entries: [Coach.Entry], language: Language, from vault: Vault) throws -> (url: URL, count: Int) {
+    /// What an export made: its files (several when there is much to send),
+    /// the recordings in them, and how many could not be read.
+    struct Exported: Sendable {
+        let files: [URL]
+        let count: Int
+        let lost: Int
+    }
+
+    /// The most that goes into one exported file, in bytes: what a file is
+    /// sent with may refuse a bigger one.
+    static let mostInFile = 90_000_000
+
+    /// Writes every recording that has its mouth crops into a zip in the
+    /// app's temporary folder, and what does not fit into another: clips.json
+    /// (the texts) and a picture of each recording's crops (MouthSheet), or
+    /// their bytes as a .npy where no picture can be made.
+    /// The files are not encrypted; they are deleted when sharing is over (and
+    /// at the next launch, if the app was closed meanwhile).
+    static func export(_ entries: [Coach.Entry], language: Language, from vault: Vault,
+                       progress: @Sendable (Int) -> Void = { _ in }) throws -> Exported {
         clearExports()
         let fm = FileManager.default
         let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current,
                                                 formatOptions: [.withFullDate, .withTime])
             .replacingOccurrences(of: ":", with: "")
         let work = exportRoot.appendingPathComponent("work", isDirectory: true)
-        let dir = work.appendingPathComponent("SilentSpeak-\(language.rawValue)-\(stamp)", isDirectory: true)
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true,
-                               attributes: [.protectionKey: FileProtectionType.complete])
         defer { try? fm.removeItem(at: work) }
-        var listed: [Listed] = []
-        for e in entries {
-            try autoreleasepool {
-                guard let d = try vault.read("\(e.id).mouth") else { return }
-                let (frames, bytes) = try unpack(d)
-                let file = "\(e.id).npy"
-                try npy(frames: frames, bytes: bytes).write(to: dir.appendingPathComponent(file),
-                                                             options: [.atomic, .completeFileProtection])
-                listed.append(Listed(file: file, text: e.text, date: e.date, frames: frames, test: e.isTest,
-                                     language: language.rawValue))
-            }
+        var files: [URL] = [], count = 0, lost = 0
+        var listed: [Listed] = [], bytes = 0
+        func folder() throws -> URL {
+            let part = files.isEmpty ? "" : "-\(files.count + 1)"
+            let dir = work.appendingPathComponent("SilentSpeak-\(language.rawValue)-\(stamp)\(part)", isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                                   attributes: [.protectionKey: FileProtectionType.complete])
+            return dir
         }
+        var dir = try folder()
+        func finish() throws {
+            files.append(try zipped(dir, listed))
+            try fm.removeItem(at: dir)
+            count += listed.count
+            listed = []
+            bytes = 0
+        }
+        for (i, e) in entries.enumerated() {
+            try autoreleasepool {
+                let name: String, data: Data, frames: Int
+                do {
+                    guard let d = try vault.read("\(e.id).mouth") else { return }
+                    let (n, crops) = try unpack(d)
+                    let picture = MouthSheet.jpeg(crops, frames: n)
+                    (name, data, frames) = ("\(e.id).\(picture == nil ? "npy" : "jpg")", picture ?? npy(frames: n, bytes: crops), n)
+                } catch {
+                    lost += 1                      // one bad recording does not keep the others here
+                    return
+                }
+                if !listed.isEmpty, bytes + data.count > mostInFile {
+                    try finish()
+                    dir = try folder()
+                }
+                try data.write(to: dir.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
+                listed.append(Listed(file: name, text: e.text, date: e.date, frames: frames, test: e.isTest,
+                                     language: language.rawValue))
+                bytes += data.count
+            }
+            progress(i + 1)
+        }
+        guard !listed.isEmpty else { throw Failure.badFile }
+        try finish()
+        return Exported(files: files, count: count, lost: lost)
+    }
+
+    /// A zip, beside the work folder, of a folder of recordings and the list of them.
+    private static func zipped(_ dir: URL, _ listed: [Listed]) throws -> URL {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         enc.dateEncodingStrategy = .iso8601
         try enc.encode(listed).write(to: dir.appendingPathComponent("clips.json"),
                                      options: [.atomic, .completeFileProtection])
         // Reading a folder "for uploading" gives a zip of it.
+        let fm = FileManager.default
         let zip = exportRoot.appendingPathComponent("\(dir.lastPathComponent).zip")
         var coordError: NSError?
         var moveError: Error?
@@ -109,7 +157,7 @@ enum Mouths {
         }
         if coordError != nil || moveError != nil || !fm.fileExists(atPath: zip.path) { throw Failure.zip }
         try? (zip as NSURL).setResourceValue(FileProtectionType.complete, forKey: .fileProtectionKey)
-        return (zip, listed.count)
+        return zip
     }
 
     static var exportRoot: URL {

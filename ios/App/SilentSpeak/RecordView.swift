@@ -656,11 +656,12 @@ struct RecordView: View {
     /// saved in the background, and the next one is already being recorded.
     private func next() {
         guard Date().timeIntervalSince(startedAt) >= 0.3 else { return }      // the same tap twice
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         let said = sentence
-        startedAt = Date()
-        sentence = coach.prompt(test: false, skip: said)
+        // First of all, so that the cut is where the tap was.
         camera.nextRecording { keep($0, text: said) }
+        startedAt = Date()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        sentence = coach.prompt(test: false, skip: said)
     }
 
     /// Ends that, without the sentence that was not finished.
@@ -694,7 +695,7 @@ struct RecordView: View {
         coach.enqueue(clip, text: text) { outcome in
             guard m == mode else { return }
             switch outcome {
-            case let .saved(entry, _):
+            case let .saved(entry):
                 last = entry
                 message = "נשמרה (\(coach.trainEntries.count) הקלטות אימון)."
             case let .read(r, clip):
@@ -724,6 +725,8 @@ extension RecordView {
             return what + "קצר מדי."
         } else if error is DeepModels.Failure {
             return "המודל לא הצליח לקרוא את ההקלטה. נסה שוב."
+        } else if (error as? CocoaError)?.code == .fileWriteOutOfSpace {
+            return what + "ההקלטה לא נשמרה: אין מספיק מקום פנוי בטלפון."
         }
         return what + "ההקלטה לא נשמרה."
     }

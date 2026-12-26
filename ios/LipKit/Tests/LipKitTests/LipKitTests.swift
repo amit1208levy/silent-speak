@@ -375,6 +375,28 @@ private final class Counter: @unchecked Sendable {
         #expect(bank.train.count + bank.test.count == bank.all.count)
     }
 
+    @Test func aPastedTextBecomesSentences() {
+        // Short lines stay as they were typed.
+        #expect(SentenceBank.sentences(in: "שלום. מה נשמע?\n\n  אני בא  \n") == ["שלום. מה נשמע?", "אני בא"])
+        // A long one is cut where its sentences end; what is too short to be
+        // worth a recording goes with the next, when both are not too long.
+        let article = "בבוקר קמתי מוקדם ושתיתי כוס קפה עם אמא. \"מה שלומך?\" שאלה אותי סבתא כשבאתי. כן. "
+            + "הלכתי לים, ואחר כך חזרתי הביתה, אכלתי ארוחת צהריים טובה, ונחתי קצת במיטה שלי עד הערב."
+        #expect(SentenceBank.sentences(in: article) == [
+            "בבוקר קמתי מוקדם ושתיתי כוס קפה עם אמא.",
+            "\"מה שלומך?\" שאלה אותי סבתא כשבאתי.",
+            "כן.",
+            "הלכתי לים, ואחר כך חזרתי הביתה, אכלתי ארוחת צהריים טובה,",
+            "ונחתי קצת במיטה שלי עד הערב.",
+        ])
+        // No marks at all: pieces of about the same length, no word lost.
+        let words = (0..<25).map { "מילה\($0)" }
+        let pieces = SentenceBank.sentences(in: words.joined(separator: " "))
+        #expect(pieces.map { $0.split(separator: " ").count } == [8, 8, 9])
+        #expect(pieces.joined(separator: " ") == words.joined(separator: " "))
+        #expect(SentenceBank.sentences(in: " \n ").isEmpty)
+    }
+
     @Test func recordingRoundTrip() throws {
         let values = (0..<(10 * 768)).map { Float($0 % 97) / 8 }
         let r = Recording(text: "בוקר טוב", date: Date(timeIntervalSince1970: 1_800_000_000),

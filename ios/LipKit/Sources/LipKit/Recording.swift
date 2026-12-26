@@ -149,6 +149,55 @@ public struct SentenceBank: Sendable {
         test = all.filter(Split.isTestSentence)
         train = all.filter { !Split.isTestSentence($0) }
     }
+
+    /// A text as sentences to record, in its order: every line, and a line of
+    /// more than `most` words (a pasted article's) cut at the ends of its
+    /// sentences, a sentence that is still longer at its commas, and what has
+    /// none anywhere.
+    public static func sentences(in text: String, most: Int = 12) -> [String] {
+        func words(_ s: String) -> Int { s.split(whereSeparator: \.isWhitespace).count }
+        return text.split(whereSeparator: \.isNewline).flatMap { line -> [String] in
+            let line = line.trimmingCharacters(in: .whitespaces)
+            guard words(line) > most, !line.hasPrefix("#") else { return line.isEmpty ? [] : [line] }
+            return joined(cut(line, after: ".?!…;:"), atLeast: 3, most: most).flatMap { sentence -> [String] in
+                guard words(sentence) > most else { return [sentence] }
+                return joined(cut(sentence, after: ",–—"), atLeast: most, most: most).flatMap { part -> [String] in
+                    let all = part.split(whereSeparator: \.isWhitespace), pieces = (all.count + most - 1) / most
+                    return (0..<pieces).map {
+                        all[$0 * all.count / pieces..<($0 + 1) * all.count / pieces].joined(separator: " ")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cuts after each of these marks that ends a word (with the quotes and
+    /// brackets that close after it).
+    private static func cut(_ text: String, after marks: String) -> [String] {
+        let closing: Set<Character> = ["\"", "'", "”", "’", "״", ")", "]"]
+        var out = [String](), now = [Substring]()
+        for word in text.split(whereSeparator: \.isWhitespace) {
+            now.append(word)
+            if let last = word.last(where: { !closing.contains($0) }), marks.contains(last) {
+                out.append(now.joined(separator: " "))
+                now = []
+            }
+        }
+        return now.isEmpty ? out : out + [now.joined(separator: " ")]
+    }
+
+    /// Puts pieces of fewer than `atLeast` words together with the next, up
+    /// to `most` words.
+    private static func joined(_ pieces: [String], atLeast: Int, most: Int) -> [String] {
+        func words(_ s: String) -> Int { s.split(separator: " ").count }
+        return pieces.reduce(into: [String]()) { out, piece in
+            if let last = out.last, words(last) < atLeast, words(last) + words(piece) <= most {
+                out[out.count - 1] = last + " " + piece
+            } else {
+                out.append(piece)
+            }
+        }
+    }
 }
 
 /// One recorded sentence: the encoder's features, never the video.
