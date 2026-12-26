@@ -1,0 +1,45 @@
+# Temporary: finds out what the English reader does on Apple's own runtime.
+name: English reader on a Mac
+
+on:
+  push:
+    branches: ["claude/hopeful-hypatia-svu0gc"]
+    paths: [".github/workflows/english-check.yml", "ios/tools/check_reader.py", "ios/tools/convert_*.py"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: english-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Convert, with the layer norms in 16 bits and in 32
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+          python -m venv "$RUNNER_TEMP/v" && . "$RUNNER_TEMP/v/bin/activate"
+          pip install -q -r ios/tools/requirements-convert.txt
+          for n in 16 32; do
+            export NORMS=$n
+            python ios/tools/convert_encoder.py "$RUNNER_TEMP/m$n" > "$RUNNER_TEMP/log" 2>&1 || { tail -40 "$RUNNER_TEMP/log"; exit 1; }
+            python ios/tools/convert_reader.py "$RUNNER_TEMP/m$n" > "$RUNNER_TEMP/log" 2>&1 || { tail -40 "$RUNNER_TEMP/log"; exit 1; }
+          done
+          mkdir "$RUNNER_TEMP/all"
+          for n in 16 32; do for m in LipEncoder LipDecoder LipCTC; do mv "$RUNNER_TEMP/m$n/$m.mlpackage" "$RUNNER_TEMP/all/$m$n.mlpackage"; done; done
+          du -sh "$RUNNER_TEMP/all"/*
+      - name: Check
+        run: |
+          . "$RUNNER_TEMP/v/bin/activate"
+          python ios/tools/check_reader.py "$RUNNER_TEMP/all" 2>&1 | grep -v -i warn

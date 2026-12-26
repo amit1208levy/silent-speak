@@ -18,6 +18,9 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from silentspeak.engine import MAX_FRAMES, MIN_FRAMES, LipReader  # noqa: E402
 
+import os
+PRECISION = ct.precision.FLOAT16 if os.environ.get("NORMS") != "32" else ct.transform.FP16ComputePrecision(op_selector=lambda op: op.op_type != "layer_norm")
+
 
 class Encoder(torch.nn.Module):
     def __init__(self, model):
@@ -49,7 +52,7 @@ def main(out_dir: str) -> None:
                               dtype=np.float32)],
         outputs=[ct.TensorType(name="features")],
         minimum_deployment_target=ct.target.iOS17,
-        compute_precision=ct.precision.FLOAT16,
+        compute_precision=PRECISION,
     )
     model.short_description = "Auto-AVSR visual encoder (LRS3): mouth crops to 768 features per frame. Non-commercial use only."
     model.save(str(out / "LipEncoder.mlpackage"))
