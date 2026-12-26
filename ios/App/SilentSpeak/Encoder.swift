@@ -3,10 +3,11 @@ import LipKit
 
 /// The visual encoder that the build puts in the app
 /// (ios/tools/convert_encoder.py); a build without it still runs, with
-/// recording turned off.
-typealias Encoder = LipEncoder
+/// recording turned off. Not named LipEncoder: Xcode makes a class of that
+/// name from the model's file.
+typealias Encoder = MouthEncoder
 
-extension LipEncoder {
+extension MouthEncoder {
     private static var bundled: URL? { Bundle.main.url(forResource: "LipEncoder", withExtension: "mlmodelc") }
 
     static var isBundled: Bool { bundled != nil }

@@ -714,7 +714,7 @@ private final class Counter: @unchecked Sendable {
     }
 }
 
-@Suite struct EnglishTests {
+@Suite struct EnglishWordsTests {
     static let p = Pronouncer(text: "hello həlɵ\nworld wɝld\nread rɛd\nred rɛd\ni ɐ\nbook bʊk", language: .english)
 
     @Test func wordsAndGuesses() {

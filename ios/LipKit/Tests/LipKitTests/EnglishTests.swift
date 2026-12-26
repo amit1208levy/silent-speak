@@ -32,8 +32,8 @@ import Testing
         }
         let files = (try await compiled("LipEncoder"), try await compiled("LipDecoder"), try await compiled("LipCTC"))
         let units = try String(contentsOf: Self.models!.appendingPathComponent("en_units.txt"), encoding: .utf8)
-        var encoder: LipEncoder!, english: StockModel!, features: Features!
-        let loading = try Self.seconds { encoder = try LipEncoder(files.0) }
+        var encoder: MouthEncoder!, english: StockModel!, features: Features!
+        let loading = try Self.seconds { encoder = try MouthEncoder(files.0) }
         let loadingEnglish = try Self.seconds { english = try StockModel(decoder: files.1, ctc: files.2, units: units) }
 
         features = try encoder.features(clip)
@@ -57,10 +57,10 @@ import Testing
 
     @Test(.enabled(if: models != nil)) func clipsOfOtherLengthsAreRefused() async throws {
         let file = try await MLModel.compileModel(at: Self.models!.appendingPathComponent("LipEncoder.mlpackage"))
-        let encoder = try LipEncoder(file), frame = [UInt8](repeating: 107, count: MouthCrop.size * MouthCrop.size)
-        #expect(throws: LipEncoder.Failure.tooShort) { try encoder.features(Array(repeating: frame, count: LipEncoder.minFrames - 1)) }
-        #expect(throws: LipEncoder.Failure.tooLong) { try encoder.features(Array(repeating: frame, count: LipEncoder.maxFrames + 1)) }
-        for n in [LipEncoder.minFrames, 33] { #expect(try encoder.features(Array(repeating: frame, count: n)).frames == n) }
+        let encoder = try MouthEncoder(file), frame = [UInt8](repeating: 107, count: MouthCrop.size * MouthCrop.size)
+        #expect(throws: MouthEncoder.Failure.tooShort) { try encoder.features(Array(repeating: frame, count: MouthEncoder.minFrames - 1)) }
+        #expect(throws: MouthEncoder.Failure.tooLong) { try encoder.features(Array(repeating: frame, count: MouthEncoder.maxFrames + 1)) }
+        for n in [MouthEncoder.minFrames, 33] { #expect(try encoder.features(Array(repeating: frame, count: n)).frames == n) }
     }
 }
 #endif

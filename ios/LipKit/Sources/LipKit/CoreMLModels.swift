@@ -15,7 +15,7 @@ import Foundation
 // to read is waiting; and what those chips make of it was never checked.
 
 /// The visual encoder: mouth crops in, 768 numbers per frame out.
-public final class LipEncoder: @unchecked Sendable {
+public final class MouthEncoder: @unchecked Sendable {
     public enum Failure: Error { case missing, tooShort, tooLong, badOutput }
 
     public static let minFrames = 8, maxFrames = 500
