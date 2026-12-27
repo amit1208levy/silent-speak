@@ -1,6 +1,6 @@
 import Foundation
 
-/// Lets one Core ML model run at a time: the reading model (Encoder) and the
+/// Lets one large model run at a time: the reading model (Encoder) and the
 /// transcription model (Whisper, on the GPU) used to run together while
 /// talking aloud, each piece being encoded while another was transcribed.
 /// A transcription once ended the whole app inside Metal's graph framework
@@ -23,5 +23,11 @@ actor ModelGate {
             if !waiting.isEmpty { waiting.removeFirst().resume() }
         }
         return try await body()
+    }
+
+    /// Runs a model's work off the main thread, while no other model runs.
+    static func alone<T: Sendable>(_ priority: TaskPriority = .userInitiated,
+                                   _ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await shared.run { try await Task.detached(priority: priority) { try work() }.value }
     }
 }

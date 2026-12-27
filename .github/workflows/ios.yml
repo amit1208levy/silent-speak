@@ -63,9 +63,10 @@ jobs:
           -Xcc -I/usr/include/x86_64-linux-gnu -Xcxx -I/usr/include/x86_64-linux-gnu
           -Xlinker -L/usr/lib/gcc/x86_64-linux-gnu/13
 
-  # The visual encoder in Core ML. Converting it needs the 1 GB weights, so
-  # it is done once on Linux and kept in the cache until the conversion or
-  # the model code changes; the macOS job only restores it.
+  # The lip encoder and English's ready reader, as files that LipKit computes
+  # with. Making them needs the 1 GB weights, so it is done once on Linux and
+  # kept in the cache until the code that makes them changes; the macOS job
+  # only restores them.
   encoder:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -74,23 +75,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: key
-        run: echo "key=lipencoder-reader-${{ hashFiles('ios/tools/convert_encoder.py', 'ios/tools/convert_reader.py', 'ios/tools/requirements-convert.txt', 'silentspeak/engine.py', 'third_party/auto_avsr/**') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=lips-${{ hashFiles('ios/tools/lip_files.py', 'ios/tools/requirements-lips.txt', 'ios/tools/requirements-deep.txt', 'ios/LipKit/Tests/LipKitTests/Fixtures/english.safetensors', 'silentspeak/phone.py', 'silentspeak/engine.py', 'third_party/auto_avsr/**') }}" >> "$GITHUB_OUTPUT"
       - id: cache
         uses: actions/cache@v4
         with:
-          path: build/encoder
+          path: build/lips
           key: ${{ steps.key.outputs.key }}
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Convert
+      - name: Make the files
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          pip install -q -r ios/tools/requirements-convert.txt
-          python ios/tools/convert_encoder.py build/encoder
-          # English mode's ready reader: the same model's decoder and CTC head.
-          python ios/tools/convert_reader.py build/encoder
+          pip install -q -r ios/tools/requirements-lips.txt
+          python ios/tools/lip_files.py build/lips
+          sha256sum build/lips/*
 
   # What reading with a model trained on a computer needs and is not
   # personal: ViSpeR's encoder in 8 bits, and the Hebrew word model
@@ -225,18 +225,14 @@ jobs:
             if [ "$i" = 5 ]; then echo "::error::Could not get the Metal toolchain from Apple"; exit 1; fi
             sleep $((i * 20))
           done
-      - name: Restore the Core ML encoder
+      - name: Restore the lip encoder and English's reader
         uses: actions/cache/restore@v4
         with:
-          path: build/encoder
+          path: build/lips
           key: ${{ needs.encoder.outputs.key }}
           fail-on-cache-miss: true
-      - name: Put the encoder in the app
-        run: |
-          mkdir -p ios/App/SilentSpeak/Resources
-          cp -R build/encoder/LipEncoder.mlpackage ios/App/SilentSpeak/Resources/
-          cp -R build/encoder/LipDecoder.mlpackage build/encoder/LipCTC.mlpackage build/encoder/en_units.txt \
-                ios/App/SilentSpeak/Resources/
+      - name: Put them in the app
+        run: cp -R build/lips ios/App/Lips
       - name: Restore the Hebrew transcriber
         uses: actions/cache/restore@v4
         with:
@@ -269,10 +265,10 @@ jobs:
           -configuration Release -destination generic/platform=iOS
           CODE_SIGNING_ALLOWED=NO
       # LipKit's own tests (above) have only a processor, and Apple's GPU counts
-      # in its own ways: the deep reader is tried on this Mac's, with the files
-      # just put in the app and a model of nobody's lips. So are the lip encoder
-      # and English's reader, which run in Core ML, on a clip that reads as a
-      # sentence, and the pictures of an export, which Apple's own code makes.
+      # in its own ways: what reads is tried on this Mac's, with the files just
+      # put in the app: the lip encoder and English's reader on a clip that
+      # reads as a sentence, and the deep reader with a model of nobody's lips.
+      # So are the pictures of an export, which Apple's own code makes.
       # In this job, because GitHub is short of Macs: a job that gets none in 15
       # minutes is cancelled.
       - name: Read with the app's models, and make an export's pictures
@@ -280,7 +276,7 @@ jobs:
         working-directory: ios/LipKit
         env:
           TEST_RUNNER_LIPKIT_DEEP: ${{ github.workspace }}/build/deep
-          TEST_RUNNER_LIPKIT_ENGLISH: ${{ github.workspace }}/build/encoder
+          TEST_RUNNER_LIPKIT_ENGLISH: ${{ github.workspace }}/build/lips
         run: |
           xcodebuild test -scheme LipKit-Package -destination platform=macOS \
             -configuration Release ENABLE_TESTABILITY=YES \

@@ -551,7 +551,7 @@ struct RecordView: View {
             if coach.stockState == .loading {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("טוען את הקורא לאנגלית… מיד אחרי עדכון זה יכול לקחת כמה דקות.")
+                    Text("טוען את הקורא לאנגלית…" + (transcriber.state == .loading ? " מודל התמלול נטען באותו זמן, וזה מאט." : ""))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } else if coach.stockState == .failed {

@@ -27,6 +27,24 @@ public enum Compute {
         inBackground ? try Device.withDefaultDevice(.cpu, body) : try body()
     }
 
+    /// The same, for a network that may not use the GPU at all (see check).
+    static func run<R>(gpu: Bool, _ body: () throws -> R) rethrows -> R {
+        gpu ? try run(body) : try Device.withDefaultDevice(.cpu, body)
+    }
+
+    /// Which device a network from a file may use: true for the GPU, false
+    /// for the CPU. `passes` tries it on what the file has for that, and says
+    /// whether it gave what the computer that made the file got. Throws when
+    /// it does on neither, or when iOS refuses the work (the app left the
+    /// screen).
+    static func check(_ passes: () throws -> Bool) throws -> Bool {
+        do {
+            if try run(passes) { return true }
+        } catch where !isBackgroundRefusal(error.localizedDescription) {}
+        guard try run(gpu: false, passes) else { throw ModelError.badFile }
+        return false
+    }
+
     /// After iOS refuses GPU work, MLX keeps the error in each stream that
     /// touched the failed work, and throws it again at that stream's next use:
     /// the CPU stream too, when a CPU step waited for a GPU result. And MLX

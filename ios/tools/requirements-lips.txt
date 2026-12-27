@@ -1,0 +1,4 @@
+# Versions the lip encoder's and English's files were made and checked with
+# (ios/tools/lip_files.py).
+-r requirements-deep.txt
+huggingface_hub==2.8.0

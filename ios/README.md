@@ -1,8 +1,8 @@
 # Silent Speak for iPhone
 
 The iPhone app runs everything on the phone: the camera, the visual encoder
-(Core ML) and the personal model, which is also trained on the phone (MLX).
-Nothing is sent anywhere.
+and the personal model, which is also trained on the phone (all in MLX, by
+`LipKit`). Nothing is sent anywhere.
 
 Status: **build 3.** Record Hebrew sentences with the front camera (tap to
 start and tap again to stop, or keep going: a tap at the end of each sentence
@@ -53,20 +53,23 @@ Train tab (`Coaches` in `Coach.swift` makes the coach of that language); the
 transcriber is told the language (it is a Hebrew model: English comes out less
 well, enough to find the place in a script, and the person corrects the texts).
 English also has a ready reader: the visual model was trained on English, and
-its own decoder and CTC head (`tools/convert_reader.py`, Core ML, on the CPU;
-`StockReader` in LipKit decodes) read English in test mode before the person
-has a model of their own, and next to it once they do. It loads when test mode
-opens, its readings are marked right or wrong like any other's, and it leaves
-the memory with the lip encoder. Hebrew never loads it. On public-domain talks
-by two people (NASA, 22 clips, 364 words) it gets 17% of the words wrong, from
-the lips alone; they speak aloud, and a mouth without a voice moves otherwise,
-so expect more.
+its own decoder and CTC head (`tools/lip_files.py`; `StockModel` in LipKit
+computes with them and `StockReader` decodes) read English in test mode before
+the person has a model of their own, and next to it once they do. It loads when
+test mode opens, its readings are marked right or wrong like any other's, and it
+leaves the memory with the lip encoder. Hebrew never loads it. On public-domain
+talks by two people (NASA, 23 clips, 388 words) it gets 20% of the words wrong,
+from the lips alone, and writes what PyTorch does in every clip; they speak
+aloud, and a mouth without a voice moves otherwise, so expect more.
 
-The lip encoder runs in Core ML on the CPU too: about a second for a sentence,
-the numbers PyTorch gives (`EnglishTests`, on a Mac), less than 400 MB with the
-English reader beside it, and nothing for iOS to prepare. Allowed every chip,
-it was prepared for the phone's after each update, at the same time as the
-transcriber (minutes), and what those chips made of it was never checked.
+The lip encoder (`MouthEncoder`) and English's reader are computed by LipKit,
+in 16 bits on the GPU, as the models from a computer are, with the same code
+(`VisualEncoder`). They were Core ML models before, and on a phone English's
+reader did not finish loading, first on every chip and then on the CPU alone
+(builds 129 to 141); MLX has nothing for iOS to prepare. Each file has something
+to try it on: where the GPU does not give what PyTorch did, the CPU is used, and
+where that does not either, the file is refused. `EnglishTests` compares both
+with PyTorch, tiny ones everywhere and the app's own on a Mac.
 
 Mouth crops for a computer: each new recording also keeps its mouth crops
 (`App/SilentSpeak/Mouths.swift`: 96x96 grey per frame, zlib, encrypted in the
@@ -155,7 +158,7 @@ person likes (up to ten minutes): the microphone is on in this mode only, the
 talk is cut at its pauses into pieces of up to 20 s (`LipKit/SpeechCuts.swift`,
 from the loudness of the sound; the reading model takes at most 500 frames),
 each piece is transcribed while the talk goes on, with ivrit.ai's Hebrew
-Whisper (large-v3-turbo, Apache-2.0) through WhisperKit, on the Neural Engine (on the CPU Core ML unpacks its weights to over 3 GB; on the GPU it ended the app inside Metal's graph framework; iOS prepares it for the Neural Engine once per build, at launch), one Core ML model at a time, and at
+Whisper (large-v3-turbo, Apache-2.0) through WhisperKit, on the Neural Engine (on the CPU Core ML unpacks its weights to over 3 GB; on the GPU it ended the app inside Metal's graph framework; iOS prepares it for the Neural Engine once per build, at launch, on a phone where this mode was ever used), one large model at a time, and at
 the end the person corrects the texts on a sheet (or deletes a piece) and the
 pieces are saved for training with them. The phone cannot hold Whisper and the
 lip encoder at once (iOS closed the app at 3.4 GB): during a talk each piece is
@@ -193,7 +196,7 @@ How a recording flows: the camera (30 frames a second, upright, not
 mirrored) gives grey frames and Vision's face regions, reduced to four points
 (`FaceRegions`); the clip is brought to 25 frames a second (`Resample`),
 cropped around the mouth (`MouthCrop`, the same as the Python code to within
-one grey level) and encoded (Core ML). Only the encoder's features are kept,
+one grey level) and encoded (`MouthEncoder`). Only the encoder's features are kept,
 never the video, in files encrypted with a key in the Keychain that never
 leaves the phone (`App/SilentSpeak/Vault.swift`).
 
@@ -209,17 +212,16 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | `tools/quantize_whisper.py`, `tools/requirements-whisper.txt` | The Hebrew transcriber: converted by CI on macOS (whisperkittools, pinned), its weights stored in 8 bits, about 0.8 GB in the app. |
 | `tools/make_lexicon.py` | Writes `sentences/he_words.txt`, the dictionary of free reading (pinned source, checked by SHA-256). |
 | `../silentspeak/phone.py`, `tools/requirements-deep.txt` | What models from a computer need, made by CI for the app: ViSpeR's encoder ([CC BY-NC 2.0](https://creativecommons.org/licenses/by-nc/2.0/), so an app with it is for non-commercial use) and a word model of OpenSubtitles 2018, both checked by SHA-256. |
-| `tools/convert_encoder.py` | Converts the visual encoder to Core ML (run by CI; about 1 GB of weights, non-commercial licence). |
-| `tools/convert_reader.py` | Converts the same model's English decoder and CTC head to Core ML, for English's ready reader (run by CI after the encoder; about 140 MB). |
+| `tools/lip_files.py`, `tools/requirements-lips.txt` | The visual encoder, and the same model's English decoder and CTC head for English's ready reader, as files for the app (run by CI; about 1 GB of weights, checked by SHA-256, non-commercial licence; 360 and 140 MB in the app). |
 | `LipKit/Sources/LipKit/Hush.swift`, `App/SilentSpeak/Sounds.swift` | A whispered recording's sound: whether it is the person's whisper (Hush), and how it is kept and exported. |
 
 ## Building without a Mac
 
 `.github/workflows/ios.yml` does everything on GitHub's machines:
 
-- every pull request: LipKit tests on Linux, the encoder converted to Core ML
-  and the files for models from a computer made on Linux (kept in the cache
-  until what makes them changes), then the app is built for iPhone (unsigned)
+- every pull request: LipKit tests on Linux, the files of the encoder and of
+  English's reader, and those for models from a computer, made on Linux (kept
+  in the cache until what makes them changes), then the app is built for iPhone (unsigned)
   on macOS with all of it inside, and its models are tried on that Mac (the
   encoder and English's reader have to read a sentence there: `EnglishTests`);
 - every push to `main`, or *Run workflow* in the Actions tab: the app is
@@ -255,14 +257,13 @@ so the tests run on Linux and the macOS job only builds the app.
 
 On a Mac with Xcode 27 or later (the iOS 27 SDK, which App Store Connect requires from April 2027): `brew install xcodegen`, `cd ios/App`,
 `TEAM_ID=... BUNDLE_ID=... xcodegen`, open `SilentSpeak.xcodeproj`.
-For recording, first put the encoder in the app:
-`pip install -r ios/tools/requirements-convert.txt`, then
-`python ios/tools/convert_encoder.py /tmp/enc` and copy
-`/tmp/enc/LipEncoder.mlpackage` into `App/SilentSpeak/Resources/`. For models
+For recording, first put the encoder in the app, with English's reader:
+`pip install -r ios/tools/requirements-lips.txt`, then
+`python ios/tools/lip_files.py ios/App/Lips`. For models
 from a computer: `pip install -r ios/tools/requirements-deep.txt`, then
 `python -m silentspeak.phone ios/App/Deep` (7 GB of memory, a few minutes).
-Xcode does not build the app without the folders `App/Whisper` and `App/Deep`:
-make the ones you do not need empty.
+Xcode does not build the app without the folders `App/Whisper`, `App/Lips` and
+`App/Deep`: make the ones you do not need empty.
 
 LipKit's tests also run on Linux (CPU), with a small patch to MLX: see the
 `lipkit` job in the workflow.

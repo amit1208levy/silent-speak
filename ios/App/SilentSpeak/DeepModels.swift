@@ -149,7 +149,7 @@ final class DeepModels: ObservableObject {
             let reader = try await load(id)
             CrashWatch.shared.doing("המודל מהמחשב קורא (\(crops.count) פריימים)")
             defer { CrashWatch.shared.doing("המודל מהמחשב סיים לקרוא") }
-            return try await Self.alone { try reader.read(crops, known: known) }
+            return try await ModelGate.alone { try reader.read(crops, known: known) }
         } catch {
             note(error)
             throw Failure.notRead
@@ -193,15 +193,8 @@ final class DeepModels: ObservableObject {
 
     nonisolated private static func open(_ file: Data, _ pronouncer: Pronouncer) async throws -> DeepReader {
         guard let parts else { throw Failure.notBundled }
-        return try await alone {
+        return try await ModelGate.alone {
             try DeepReader(person: file, encoder: parts.encoder, words: parts.words, pronouncer: pronouncer)
-        }
-    }
-
-    /// Runs a model's work off the main thread, while no other model runs.
-    nonisolated private static func alone<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-        try await ModelGate.shared.run {
-            try await Task.detached(priority: .userInitiated) { try work() }.value
         }
     }
 

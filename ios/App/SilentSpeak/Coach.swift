@@ -207,8 +207,7 @@ final class Coach: ObservableObject {
         guard language == .hebrew, DeepModels.isBundled, let vault, let pronouncer else { return }
         let models = DeepModels(vault: vault, pronouncer: pronouncer) { [weak self] in
             guard let self else { return }
-            // Cleared now if the app is back in front, else when it is.
-            if self.away.isSet { self.gpuNeedsClearing = true } else { Compute.clearStaleErrors(gpu: true) }
+            Task { await self.gpuRefused() }
         }
         deepChanges = models.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         deep = models
@@ -295,11 +294,11 @@ final class Coach: ObservableObject {
     private func startEncoder() -> Task<Encoder, Error> {
         if let encoderTask { return encoderTask }
         CrashWatch.shared.doing("טוען את מודל הקריאה (פנוי \(Self.freeMB) MB)")
-        let task = Task.detached(priority: .userInitiated) {
-            // It takes 360 MB with ten seconds of lips. After an update
-            // iOS prepares the transcriber, for minutes, in memory too.
+        let task = Task { () async throws -> Encoder in
+            // It takes 370 MB, and some more while it reads. After an update
+            // iOS may be preparing the transcriber, for minutes, in memory too.
             _ = await Self.waitForMemory(mb: 700, seconds: 300)
-            let e = try Encoder()
+            let e = try await alone { try Encoder() }
             CrashWatch.shared.doing("מודל הקריאה נטען")
             return e
         }
@@ -354,7 +353,33 @@ final class Coach: ObservableObject {
         unloadStock()
         guard encoderTask != nil else { return }
         encoderTask = nil
+        Self.clearCache()
         CrashWatch.shared.doing("מודל הקריאה שוחרר")
+    }
+
+    /// Gives iOS back what MLX keeps for later of a model that was let go of.
+    /// Not on the main thread: it waits for whatever MLX is doing now.
+    private static func clearCache() { Task.detached(priority: .utility) { Memory.clearCache() } }
+
+    /// A model's work, while no other runs. When the app leaves the screen in
+    /// the middle, iOS stops what uses the GPU: it is done again then, all on
+    /// the CPU.
+    private func alone<T: Sendable>(_ priority: TaskPriority = .userInitiated,
+                                    _ work: @escaping @Sendable () throws -> T) async throws -> T {
+        do {
+            return try await ModelGate.alone(priority, work)
+        } catch where Compute.isBackgroundRefusal(error.localizedDescription) {
+            await gpuRefused()
+            return try await ModelGate.alone(priority) { try Device.withDefaultDevice(.cpu, work) }
+        }
+    }
+
+    /// iOS refused GPU work, and MLX would throw that again at the next one:
+    /// on the GPU cleared now if the app is back in front, else when it is.
+    private func gpuRefused() async {
+        let front = !away.isSet
+        if !front { gpuNeedsClearing = true }
+        await Task.detached { Compute.clearStaleErrors(gpu: front) }.value
     }
 
     /// A clip of the test mode. It is kept in memory only, and only until the
@@ -486,9 +511,7 @@ final class Coach: ObservableObject {
         now("טוען את מודל הקריאה")
         let encoder = try await loadEncoder()
         now("קורא את השפתיים")
-        let f = try await ModelGate.shared.run {
-            try await Task.detached(priority: .userInitiated) { try encoder.features(c) }.value
-        }
+        let f = try await alone { try encoder.features(c) }
         var r = read(f)
         if hasStock {
             do {
@@ -662,10 +685,8 @@ final class Coach: ObservableObject {
                 self.waiting.removeFirst()
                 guard self.entries.contains(e) else { continue }          // deleted meanwhile
                 do {
-                    let f = try await ModelGate.shared.run {
-                        try await Task.detached(priority: .utility) {
-                            try vault.read("\(e.id).mouth").map { try encoder.features(try Mouths.crops($0)) }
-                        }.value
+                    let f = try await self.alone(.utility) {
+                        try vault.read("\(e.id).mouth").map { try encoder.features(try Mouths.crops($0)) }
                     }
                     guard let f, self.entries.contains(e) else { continue }
                     try vault.write(try Recording(id: e.id, text: e.text, date: e.date, features: f).toData(), as: "\(e.id).rec")
@@ -728,9 +749,11 @@ final class Coach: ObservableObject {
         if stockTask == nil {
             stockState = .loading
             CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית (פנוי \(Self.freeMB) MB)")
-            stockTask = Task.detached(priority: .userInitiated) {
+            stockTask = Task {
                 _ = await Self.waitForMemory(mb: 300, seconds: 300)
-                return try StockModel()
+                let stock = try await alone { try StockModel() }
+                CrashWatch.shared.doing("הקורא המוכן נטען")
+                return stock
             }
         }
         let mine = stockTask!
@@ -748,20 +771,20 @@ final class Coach: ObservableObject {
     }
 
     private func unloadStock() {
+        guard stockTask != nil || stockState != .idle else { return }
         stockTask = nil
         stockState = .idle
+        Self.clearCache()
     }
 
-    /// What it reads in a clip. One Core ML model at a time (ModelGate).
+    /// What it reads in a clip.
     private func stockRead(_ f: Features) async throws -> String {
         now("טוען את הקורא לאנגלית")
         let stock = try await loadStock()
         now("כותב את המילים")
         CrashWatch.shared.doing("הקורא המוכן קורא (\(f.frames) פריימים)")
         defer { CrashWatch.shared.doing("הקורא המוכן סיים") }
-        return try await ModelGate.shared.run {
-            try await Task.detached(priority: .userInitiated) { try stock.read(f) }.value
-        }
+        return try await alone { try stock.read(f) }
     }
 
     /// Runs MLX work on the CPU while the app is not in front, else on the GPU.
