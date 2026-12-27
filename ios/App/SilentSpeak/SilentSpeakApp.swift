@@ -18,6 +18,7 @@ struct SilentSpeakApp: App {
 
     init() {
         Diagnostics.setUp()
+        Keyboard.watch()
     }
 
     var body: some Scene {

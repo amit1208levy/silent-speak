@@ -242,6 +242,8 @@ struct RecordView: View {
     }
 
     private func clearReading() {
+        // The teach box goes with the reading: not while it is typed into (Keyboard).
+        if tested != nil { Keyboard.close() }
         reading = nil
         verdict = nil
         tested = nil
