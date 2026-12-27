@@ -142,12 +142,13 @@ it encrypted). More in [ios/README.md](ios/README.md).
 ```
 
 **Training one yourself** took 28 minutes on four server cores; a laptop may
-need an hour or two. `--device cuda` or `--device mps` (a Mac's GPU) should be
-faster, but were not tried. In the app's Train tab choose "Export to a
-computer", then:
+need an hour or two. On a Mac's GPU (`--device mps`) it goes about three times
+faster than on the same Mac's CPU, and reads as well: 15 minutes of recordings
+took 8. `--device cuda` was not tried. In the app's Train tab choose "Export to
+a computer", then:
 
 ```bash
-.venv/bin/pip install "phonikud-onnx>=1.0.6" onnxruntime tokenizers    # optional: better labels
+.venv/bin/pip install "phonikud-onnx>=1.0.6" onnxruntime "tokenizers<1"    # optional: better labels
 .venv/bin/python -m silentspeak.deep train EXPORT.zip      # all of them, if the app made several files
 .venv/bin/python -m silentspeak.deep test EXPORT.zip       # on the sentences the app kept for testing
 .venv/bin/python -m silentspeak.deep read VIDEO.mov        # any video of you
@@ -212,8 +213,8 @@ use it: mouthed without sound, if that is the plan.
 
 ### Is a new model better?
 
-With more recordings, look at them first: pictures of every day should show the
-mouth, sharp and lit, moving, and not cut at the ends. Then train twice, and
+With more recordings, look at them first: pictures of every day should show your
+own mouth, sharp and lit, moving, and not cut at the ends. Then train twice, and
 compare the two models on a day that neither has seen (`measure.py`):
 
 ```bash
@@ -239,12 +240,40 @@ Learned from the most of these, the model picked all 29 known sentences right,
 and got 80% of the words wrong in the ones it did not know. Nine short sentences
 said without a voice, in another hour, were harder: 51% of the sounds wrong.
 
+The same person's next export, again with its last day left out (98 recordings,
+none of their sentences learned):
+
+| Learned from | Sounds wrong | Words wrong, read freely | Letters wrong | Known sentence picked |
+|---|---|---|---|---|
+| 7¾ minutes (120 recordings), trained twice | 45% and 47% | 74% and 75% | 42% | 95 of 98 |
+| 15 minutes (250 recordings) | 40% | 65% | 34% | 95 of 98 |
+
+The first row's two are the same training on a Mac's CPU and on its GPU, as far
+apart as two random starts. With the same weights both devices give the same
+output (at most 0.0005 apart), the same loss and the same gradients.
+
 What did not help, on these few recordings, and so is not in the code: learning
 first from English speakers; averaging networks, their weights or the mirrored
 view; correcting or softening what the network writes; two looks at a clip that
 must agree (CR-CTC); resting lips added at both ends; only the first six layers
 of the encoder. A second output that reads the sixth layer did a little better
 (42% of the sounds wrong), within chance. Tuning the image layers was not tried.
+
+### Whispers
+
+A whisper has no voice, but the mouth still shapes its breath, so a recogniser
+of speech hears more in it than a camera sees. On that last day 31 recordings
+were whispered, and the app kept their sound. Read freely, by two models that
+had not learned them:
+
+| | Words wrong | Letters wrong |
+|---|---|---|
+| ivrit.ai's Hebrew Whisper (large-v3-turbo), from the sound | 22% | 9% |
+| The deep model after 250 recordings, from the lips | 59% | 30% |
+
+That Whisper was not trained on any whispers of this person. It got 18% of the
+words wrong in the louder half of them, and 27% in the quieter half. Known
+sentences the lips alone picked right, 31 of 31.
 
 ### Its sources
 

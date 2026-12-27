@@ -12,6 +12,8 @@ keyring>=25
 mediapipe>=0.10.14
 # The deep Hebrew model (silentspeak/deep.py): numba compiles its search.
 numba>=0.60
+# Imported by the authors' model code in third_party/auto_avsr.
+six>=1.16
 # Optional, for training it: the vowels of the words in their sentence (better labels), and for
-# `--judge` a Hebrew language model:
-#   pip install "phonikud-onnx>=1.0.6" onnxruntime tokenizers transformers
+# `--judge` a Hebrew language model (Phonikud does not work with tokenizers 1.0):
+#   pip install "phonikud-onnx>=1.0.6" onnxruntime "tokenizers<1" transformers

@@ -21,7 +21,8 @@ import UIKit
 /// - Test: say whatever you choose; the screen shows what the model read and
 ///   you mark it right or wrong (the chart of progress is drawn from that).
 ///   The clip is kept only if you then say what it was, for the model to
-///   learn from (TeachView).
+///   learn from (TeachView). With a model from the computer it can be
+///   whispered: then it is read from the sound and the lips together.
 /// One screen (not one per tab) so that there is only ever one camera picture.
 /// Tap to start and tap again at the end of the sentence; the next sentence
 /// appears at once and the clip is processed in the background.
@@ -48,6 +49,8 @@ struct RecordView: View {
     @AppStorage("record.running") private var running = false
     /// Recording mode: whispered, the microphone on.
     @AppStorage("record.whisper") private var whisper = false
+    /// Test mode: whispered, and read from the sound too.
+    @AppStorage("test.whisper") private var testWhisper = false
     /// What was measured in the last whispered recording.
     @State private var heardLine = ""
     /// Recording was asked for (a tap, or a press still held) and starts as
@@ -183,7 +186,7 @@ struct RecordView: View {
             })
         }
         .onAppear {
-            if mode.aloud { voiceOn() } else if whispering { camera.enableAudio() }
+            if mode.aloud { voiceOn() } else if micWanted { camera.enableAudio() }
             if mode == .test { useReader() }
             script = Script(text: scriptText)
             camera.showMouth = showMouth
@@ -211,13 +214,19 @@ struct RecordView: View {
             guard mode == .train else { return }
             if on { camera.enableAudio() } else { camera.disableAudio() }
         }
+        // Also when another reader is chosen, which reads the lips alone.
+        .onChange(of: hears) { _, on in
+            guard mode == .test else { return }
+            if on { camera.enableAudio() } else { camera.disableAudio() }
+            if on { useReader() } else { transcriber.unload() }
+        }
         .onChange(of: mode) { _, m in
             clearReading()
             last = nil
             sentence = m == .train ? coach.prompt(test: false) : ""
             // The transcriber takes a gigabyte that only the aloud modes need.
             let freed = m.aloud ? nil : transcriber.unload()
-            if m.aloud { voiceOn() } else if m == .train && whisper { camera.enableAudio() } else { camera.disableAudio() }
+            if m.aloud { voiceOn() } else if (m == .train && whisper) || (m == .test && hears) { camera.enableAudio() } else { camera.disableAudio() }
             if m == .test { useReader(after: freed) } else if m == .train { leaveDeep() }
         }
         .onChange(of: coach.deep?.chosen) { _, chosen in
@@ -254,8 +263,12 @@ struct RecordView: View {
 
     /// Whispering in the recording mode.
     private var whispering: Bool { mode == .train && whisper }
+    /// A clip of the test mode is read from its sound too: the person asked
+    /// for it, and a model from the computer reads, which checks the sound.
+    private var hears: Bool { testWhisper && canHear }
+    private var canHear: Bool { Transcriber.isBundled && coach.deep?.chosen != nil }
     /// The microphone is needed: the aloud modes, and whispering.
-    private var micWanted: Bool { mode.aloud || whispering }
+    private var micWanted: Bool { mode.aloud || whispering || (mode == .test && hears) }
 
     private var faceLabel: String {
         if camera.faceOK { return "רואה את הפה" }
@@ -420,6 +433,17 @@ struct RecordView: View {
                 }
                 .font(.callout)
             }
+            if canHear {
+                Toggle("לחישה: לקרוא גם מהקול", isOn: $testWhisper)
+                    .font(.callout)
+                    .disabled(camera.recording || coach.pending > 0)
+                if testWhisper {
+                    Text("תלחש, בלי מיתרי קול. הטלפון יקשיב ללחישה, והשפתיים יבדקו שזה אתה ולא מישהו לידך. הקול לא יוצא מהטלפון, ונשמר רק אם תשמור את ההקלטה לאימון.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    transcriberStatus
+                }
+            }
         }
     }
 
@@ -476,17 +500,18 @@ struct RecordView: View {
             // What the model wrote is what counts: reading anything is the aim.
             // The closest sentence from the list only when there is no such
             // text, or when the model is sure of it (ReadingView).
-            Text(reading?.sure == true ? "זה המשפט שאמרת?"
+            Text(reading?.whisper?.said != nil ? "מה שכתוב למעלה נכון, כל המשפט?"
+                 : reading?.sure == true ? "זה המשפט שאמרת?"
                  : reading?.personal == false ? "מה שהקורא כתב נכון, כל המשפט?"
                  : reading?.free?.isEmpty == false ? "מה שהמודל כתב נכון, כל המשפט?" : "המשפט מהרשימה נכון?")
                 .font(.headline)
             HStack(spacing: 12) {
-                Button { verdict = coach.judge(right: true) } label: {
+                Button { verdict = coach.judge(right: true, whisper: reading?.whisper?.said != nil) } label: {
                     Label("צדק", systemImage: "checkmark")
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent).tint(.green)
-                Button { verdict = coach.judge(right: false) } label: {
+                Button { verdict = coach.judge(right: false, whisper: reading?.whisper?.said != nil) } label: {
                     Label("טעה", systemImage: "xmark")
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -527,6 +552,10 @@ struct RecordView: View {
                 let v = coach.verdicts(model: m.id)
                 Text("אומן במחשב על \(m.clips) הקלטות" + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : ""))
                     .font(.footnote).foregroundStyle(.secondary)
+                let w = coach.verdicts(model: m.id, whisper: true)
+                if w.total > 0 {
+                    Text("בלחישה, עם הקול: צדק \(w.right) מתוך \(w.total)").font(.footnote).foregroundStyle(.secondary)
+                }
                 if deep.state == .loading {
                     HStack(spacing: 8) {
                         ProgressView()
@@ -626,6 +655,10 @@ struct RecordView: View {
             }
         }
         guard let deep = coach.deep, let id = deep.chosen, !coach.training else { return }
+        if hears {
+            Task { await coach.prepareToHear(transcriber) }
+            return
+        }
         coach.unloadEncoder()
         transcriber.unload()
         Task { _ = try? await deep.load(id) }
@@ -760,7 +793,7 @@ struct RecordView: View {
     /// A clip that ended: saved with its sentence, or read (no text).
     private func keep(_ clip: Camera.Clip, text: String?) {
         let m = mode
-        coach.enqueue(clip, text: text, whisper: whispering) { outcome in
+        coach.enqueue(clip, text: text, whisper: whispering, ears: m == .test && hears ? transcriber : nil) { outcome in
             guard m == mode else { return }
             switch outcome {
             case let .saved(entry, heard):
@@ -777,6 +810,10 @@ struct RecordView: View {
                 tested = clip
                 readingFor = nil
                 if r == nil { message = "אין עדיין מודל לקריאה." }
+                if let w = r?.whisper {
+                    message = Self.whisperNote(w)
+                    heardLine = w.sound.measures.map(Self.heardNumbers) ?? ""
+                }
             case let .failed(t, error):
                 message = Self.failure(error, text: t, reading: t == nil)
                 // The same sentence again (unless another one is being said).
@@ -795,6 +832,21 @@ extension RecordView {
         case .voiced?: return "נשמרה בלי הקול: שמעתי קול רגיל, שלך או של מישהו לידך. תלחש בלי מיתרי קול."
         case .apart?: return "נשמרה בלי הקול: הצליל לא היה בזמן שהפה שלך זז. אולי מישהו אחר דיבר."
         case nil: return "נשמרה בלי הקול: המיקרופון לא הקליט אותה."
+        }
+    }
+
+    /// Why the sound of a whisper did not count in a reading, if it did not.
+    static func whisperNote(_ w: Coach.Whispered) -> String {
+        if w.said != nil { return "" }
+        let lips = "קראתי מהשפתיים בלבד: "
+        if w.failed { return lips + "התמלול לא הצליח. נסה שוב." }
+        if w.text != nil { return lips + "מה ששמעתי לא התאים לתנועות הפה שלך." }
+        switch w.sound.verdict {
+        case .quiet?: return lips + "לא שמעתי לחישה. תלחש קצת חזק יותר, או במקום שקט יותר."
+        case .apart?: return lips + "הצליל לא היה בזמן שהפה שלך זז. אולי מישהו אחר דיבר."
+        case nil: return lips + "המיקרופון לא הקליט."
+        case .voiced? where !w.sound.withLips: return lips + "שמעתי קול, אבל לא בזמן שהפה שלך זז."
+        case .whisper?, .voiced?: return lips + "לא זיהיתי מילים בלחישה."
         }
     }
 
@@ -1184,6 +1236,26 @@ struct ReadingView: View {
                 Label(right ? "המודל זיהה נכון" : "המודל טעה", systemImage: right ? "checkmark.seal.fill" : "xmark.seal.fill")
                     .foregroundStyle(right ? .green : .red).font(.headline)
             }
+            if let whisper = reading.whisper?.text, let said = whisper.said {
+                Text(whisper.known != nil ? "משפט שהמודל מכיר, לפי הלחישה והשפתיים:" : "לפי הלחישה, והשפתיים מתאימות:")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text(said).font(big ? .title.bold() : .title3.bold())
+                if TextNorm.normalize(whisper.text) != TextNorm.normalize(said) {
+                    Text("מהקול בלבד: \(whisper.text)").font(.callout)
+                }
+                Text("מהשפתיים בלבד: \(reading.lipsAnswer.isEmpty ? "—" : reading.lipsAnswer)").font(.callout)
+            } else {
+                byLips
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Read from the lips, without a sound or where it did not count.
+    @ViewBuilder private var byLips: some View {
+        Group {
             if reading.sure == true, let top = reading.closest.first {
                 Text("המודל זיהה משפט שהוא מכיר:").font(.footnote).foregroundStyle(.secondary)
                 Text(top.text).font(big ? .title.bold() : .title3.bold())
@@ -1239,8 +1311,5 @@ struct ReadingView: View {
                 }
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
     }
 }
