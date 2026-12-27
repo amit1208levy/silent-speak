@@ -100,6 +100,6 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_NSCameraUsageDescription: "המצלמה מצלמת את השפתיים שלך כדי לקרוא אותן. הווידאו לא יוצא מהטלפון."
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "בהקלטה בקול הטלפון מתמלל את מה שאמרת כדי ללמד את המודל, והקול לא נשמר. בהקלטה בלחישה הלחישה נשמרת עם ההקלטה, מוצפנת ורק בטלפון, ויוצאת ממנו רק בקובץ שתייצא בעצמך."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "בהקלטה בקול הטלפון מתמלל את מה שאמרת כדי ללמד את המודל, והקול לא נשמר. בהקלטה בלחישה הלחישה נשמרת עם ההקלטה, מוצפנת ורק בטלפון, ויוצאת ממנו רק בקובץ שתייצא בעצמך. במבחן בלחישה הטלפון מקשיב כדי לקרוא מה שאמרת, והקול נשמר רק אם תשמור את ההקלטה."
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities

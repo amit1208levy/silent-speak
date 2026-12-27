@@ -108,12 +108,29 @@ microphone iOS used), deleted with the recording or on its own in the Train
 tab, and exported as a WAV beside the crops (`sound`, `soundOffset`, `hush` and
 `mic` in `clips.json`; `tools/read_export.py` reads them). The room's own
 sound, to mix into clean whispers while training, is in each recording's first
-moments, before the whisper begins. Next: the whisper model, trained on a
-computer from such exports; then both read together in the Test tab, the
-whisper's part only where Hush finds it in step with the lips, and only once
-that reads better than the lips alone on held-out sentences: whispered in
-quiet, with noise and other voices mixed in, and with the sound of another
-sentence, which must leave what the lips read as it was.
+moments, before the whisper begins.
+
+Reading a whisper: until there is a whisper model of the person's own, the
+Hebrew transcriber hears it, as it is (on 31 of one person's whispers it got
+22% of the words wrong, and the lips alone 59%). With a model from a computer,
+the Test tab has an option for it. When Hush finds a sound in step with the
+lips, the transcriber writes what it heard, and `Ear` in LipKit asks the lips
+about it: whether they can have said it (log P of its sounds, a sound, at most
+3 below what the network writes by itself), and whether it was rather a known
+sentence near it (within 35% of its sounds if the lips alone are sure of it,
+else within 25% if it fits them clearly better). What the lips cannot have said
+does not count, and the lips read alone, as they do without a sound; the
+screen says why. The limits were set on 47 recordings that the lips' model
+never saw, with a made-up voice turned into whispers saying the same sentences.
+There, in three noise levels, at most 2% of the words of known sentences were
+wrong (the lips alone 11%, the sound alone 22 to 37%), and 22 to 37% of any
+other sentence's (the lips alone 79%); of other sentences' sounds, 1 in 1000 was
+let in. It has not been measured on whispers recorded on the phone. The two
+models are in memory together when iOS lets the app have them, else one after
+the other (`Coach.roomToHear`). The sound is kept only if the person saves the
+clip to learn from. Verdicts on such readings are counted apart from the lips'.
+Next: a whisper model of the person's own, trained on a computer from the
+exports.
 
 Models from a computer: the Test tab can read with such a deep model, which
 reads far better than the ones trained on the phone.

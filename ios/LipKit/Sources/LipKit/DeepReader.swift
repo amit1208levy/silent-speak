@@ -52,6 +52,22 @@ public final class DeepReader: @unchecked Sendable {
         public let closest: [Ranked]
         /// Whether the first of them is surely what was said.
         public let sure: Bool
+        /// When a whisper was heard too: whether it was theirs (see Ear).
+        public var heard: Heard? = nil
+    }
+
+    /// What a transcriber wrote of the sound under a clip, checked against the lips.
+    public struct Heard: Equatable, Sendable {
+        /// As the transcriber wrote it.
+        public let text: String
+        /// The lips can have said it. If not, it was someone else, or noise,
+        /// and only the lips count.
+        public let fits: Bool
+        /// The known sentence that it was, if it was one.
+        public let known: String?
+        /// What was said, by the sound and the lips together; nil when the
+        /// sound does not count.
+        public var said: String? { fits ? known ?? text : nil }
     }
 
     public let card: DeepCard
@@ -108,16 +124,22 @@ public final class DeepReader: @unchecked Sendable {
     }
 
     /// - known: sentences to choose from, beside the ones the model learned from.
-    public func read(_ crops: [[UInt8]], known: [String], top: Int = 3) throws -> Reading {
-        read(try logProbs(crops), known: known, top: top)
+    /// - heard: what a transcriber wrote of a whisper's sound, if there was one.
+    public func read(_ crops: [[UInt8]], known: [String], heard: String? = nil, top: Int = 3) throws -> Reading {
+        read(try logProbs(crops), known: known, heard: heard, top: top)
     }
 
-    func read(_ logProbs: [Float], known: [String], top: Int = 3) -> Reading {
+    func read(_ logProbs: [Float], known: [String], heard: String? = nil, top: Int = 3) -> Reading {
         let itself = Fit.best(logProbs, outputs: network.outputs)
-        let (closest, sure) = Fit.closest(logProbs, outputs: network.outputs, itself: itself,
-                                          to: (known + card.sentences).map { ($0, Self.line(pronouncer.sounds(of: $0))) }, top: top)
+        let sentences = (known + card.sentences).map { ($0, Self.line(pronouncer.sounds(of: $0))) }
+        let (closest, sure) = Fit.closest(logProbs, outputs: network.outputs, itself: itself, to: sentences, top: top)
+        let checked = heard.flatMap { text in
+            TextNorm.normalize(text).isEmpty ? nil
+                : Ear.check(text, Self.line(pronouncer.sounds(of: text)), logProbs, outputs: network.outputs, itself: itself,
+                            sure: sure ? closest.first?.text : nil, sentences: sentences)
+        }
         return Reading(sounds: itself.map { Pronouncer.vocab[$0 - 1] }.joined().trimmingCharacters(in: .whitespaces),
-                       free: WordSearch.read(logProbs, tree: tree, words: words, own: own).first, closest: closest, sure: sure)
+                       free: WordSearch.read(logProbs, tree: tree, words: words, own: own).first, closest: closest, sure: sure, heard: checked)
     }
 
     private static let numbers = Dictionary(uniqueKeysWithValues: Pronouncer.vocab.enumerated().map { (Character($1), $0 + 1) })

@@ -32,11 +32,12 @@ struct TeachView: View {
                     self.taught = nil
                 }
                 .font(.callout)
-            } else if right {
-                Button("שמור את ההקלטה הזו לאימון") { save(Self.answer(of: reading)) }
+            } else if asItIs {
+                Button("שמור את ההקלטה הזו לאימון") { save(reading.answer) }
                     .font(.callout)
+                if clip.sound != nil { Text(Self.withSound).font(.footnote).foregroundStyle(.secondary) }
             } else {
-                Text(reading.personal ? "מה אמרת באמת?" : "מה אמרת באמת? תקן את מה שלא נכון:").font(.headline)
+                Text(!corrects ? "מה אמרת באמת?" : "מה אמרת באמת? תקן את מה שלא נכון:").font(.headline)
                 ForEach(guesses, id: \.self) { guess in
                     Button(guess) { save(guess) }
                         .buttonStyle(.bordered)
@@ -65,15 +66,26 @@ struct TeachView: View {
                 Text("ההקלטה תישמר לאימון, מוצפנת ורק בטלפון" + (reading.personal ? ", והמודל יזהה את המשפט הזה מעכשיו" : "")
                      + ". בלי זה היא לא נשמרת.")
                     .font(.footnote).foregroundStyle(.secondary)
+                if clip.sound != nil { Text(Self.withSound).font(.footnote).foregroundStyle(.secondary) }
             }
             if failed { Text("ההקלטה לא נשמרה. נסה שוב.").font(.footnote).foregroundStyle(.red) }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-        // The ready reader gets most words right: only the wrong ones to fix.
-        .onAppear { if !right, !reading.personal, text.isEmpty { text = reading.stock ?? "" } }
+        // The ready reader, and a whisper's sound, get most words right: only
+        // the wrong ones to fix.
+        .onAppear { if !asItIs, corrects, text.isEmpty { text = reading.answer } }
     }
+
+    private static let withSound = "גם הקול של הלחישה יישמר איתה, מוצפן ורק בטלפון."
+
+    /// Right, and it can be saved as it is written (a transcriber may write a
+    /// number in digits, which the models do not learn).
+    private var asItIs: Bool { right && Coach.textProblem(reading.answer, language: coach.language) == nil }
+
+    /// What was read is near enough to correct, not to write again.
+    private var corrects: Bool { !reading.personal || reading.whisper?.said != nil }
 
     /// Saved once the keyboard has gone: this box goes then, and iOS's
     /// keyboard got stuck when both happened at once (Keyboard).
@@ -95,20 +107,12 @@ struct TeachView: View {
     /// The known sentences that fit best, but for the one that was just
     /// marked wrong.
     private var guesses: [String] {
-        let wrong = TextNorm.normalize(Self.answer(of: reading))
+        let wrong = TextNorm.normalize(reading.answer)
         return reading.closest.map(\.text).filter { TextNorm.normalize($0) != wrong }
     }
 
     /// Still what was just marked wrong: not to be saved as what was said.
-    private var unchanged: Bool { TextNorm.normalize(text) == TextNorm.normalize(Self.answer(of: reading)) }
-
-    /// What the reading says was said: the text that the person marks.
-    static func answer(of reading: Coach.Reading) -> String {
-        let known = reading.closest.first?.text
-        if reading.sure == true, let known { return known }
-        if let free = reading.free, !free.isEmpty { return free }
-        return known ?? reading.stock ?? ""
-    }
+    private var unchanged: Bool { TextNorm.normalize(text) == TextNorm.normalize(reading.answer) }
 }
 
 /// The person's own sentences: added in one go, one a line, and deleted.

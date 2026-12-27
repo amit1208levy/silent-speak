@@ -57,6 +57,9 @@ final class Coach: ObservableObject {
         /// A model from the computer (DeepModels) or the ready reader
         /// (stockReader), which have no version here.
         var model: String? = nil
+        /// It was read from a whisper's sound too. Counted apart: that says
+        /// nothing of how the lips alone are read.
+        var whisper: Bool? = nil
     }
 
     struct Reading: Equatable {
@@ -76,6 +79,30 @@ final class Coach: ObservableObject {
         var stock: String? = nil
         /// False when there is no personal model yet: only the ready reader read.
         var personal = true
+        /// When it was whispered: what its sound gave.
+        var whisper: Whispered? = nil
+
+        /// What this says was said: the text that the person marks.
+        var answer: String { whisper?.said ?? lipsAnswer }
+        /// The same by the lips alone.
+        var lipsAnswer: String {
+            let known = closest.first?.text
+            if sure == true, let known { return known }
+            if let free, !free.isEmpty { return free }
+            return known ?? stock ?? ""
+        }
+    }
+
+    /// What the sound of a clip of the test mode gave, beside the lips.
+    struct Whispered: Equatable {
+        /// What Hush heard; no measures when there was too little sound.
+        let sound: Heard
+        /// What the transcriber wrote, checked against the lips; nil when it
+        /// was not asked, wrote nothing, or failed.
+        var text: DeepReader.Heard? = nil
+        var failed = false
+        /// What was said, by the sound and the lips; nil: the lips alone count.
+        var said: String? { text?.said }
     }
 
     enum Failure: Error { case noFace, leftOut, tooShort, noEncoder }
@@ -401,6 +428,8 @@ final class Coach: ObservableObject {
         /// What the lip encoder made of it; nil when a model from the
         /// computer read it, for which the encoder leaves the memory.
         let features: Features?
+        /// The whisper's sound, packed (Sounds), when it was the person's.
+        var sound: Data? = nil
     }
 
     /// The outcome of one queued clip.
@@ -453,6 +482,12 @@ final class Coach: ObservableObject {
     struct Heard: Equatable, Sendable {
         let measures: Hush.Measures?
         var verdict: Hush.Verdict? { measures.map(Hush.verdict) }
+        /// Something was said while the lips moved: a whisper, or a voice,
+        /// which the lips are then asked about (Ear).
+        var withLips: Bool {
+            guard let measures else { return false }
+            return verdict == .whisper || verdict == .voiced && measures.withMouth >= Hush.leastWithMouth
+        }
         /// The sound was kept with the recording.
         var kept: Bool { verdict == .whisper }
     }
@@ -466,11 +501,12 @@ final class Coach: ObservableObject {
     /// encoder reads them later: iOS may take minutes to load it, or fail to,
     /// and no recording may hang on that. A whispered one (`whisper`) is saved
     /// with its sound too when Hush heard the person's whisper in it. Without
-    /// text it is only read, after the clips before it.
-    func enqueue(_ clip: Camera.Clip, text: String?, whisper: Bool = false,
+    /// text it is only read, after the clips before it; with a transcriber
+    /// (`ears`) from its sound too.
+    func enqueue(_ clip: Camera.Clip, text: String?, whisper: Bool = false, ears: Transcriber? = nil,
                  done: @escaping @MainActor (Outcome) -> Void) {
         pending += 1
-        guard let text else { return enqueue(reading: clip, done) }
+        guard let text else { return enqueue(reading: clip, ears: ears, done) }
         queued[text, default: 0] += 1
         let previous = saving
         // The microphone it was whispered to, while it still is.
@@ -490,15 +526,21 @@ final class Coach: ObservableObject {
         }
     }
 
-    private func enqueue(reading clip: Camera.Clip, _ done: @escaping @MainActor (Outcome) -> Void) {
+    private func enqueue(reading clip: Camera.Clip, ears: Transcriber?, _ done: @escaping @MainActor (Outcome) -> Void) {
         readings += 1
+        let mic = ears == nil ? "" : Sounds.micNow()
         let crops = Task.detached(priority: .userInitiated) { try Coach.crops(clip) }
         let previous = tail
         tail = Task { @MainActor in
             await previous?.value
             do {
                 self.now("מוצא את הפה בתמונות")
-                done(try await self.outcome(of: try await crops.value))
+                let c = try await crops.value
+                if let ears, let id = self.deep?.chosen, !self.training {
+                    done(try await self.outcome(of: c, clip, ears, id, mic: mic))
+                } else {
+                    done(try await self.outcome(of: c))
+                }
             } catch {
                 done(.failed(nil, error))
             }
@@ -533,6 +575,70 @@ final class Coach: ObservableObject {
             }
         }
         return .read(r, await Coach.tested(c, f))
+    }
+
+    /// Reads a whispered clip: the transcriber writes what it heard, and the
+    /// model from the computer reads the lips and says whether it was theirs
+    /// (Ear in LipKit). The lips alone count when Hush did not hear a sound in
+    /// step with them, and when the transcriber fails.
+    private func outcome(of c: [[UInt8]], _ clip: Camera.Clip, _ ears: Transcriber, _ id: String, mic: String) async throws -> Outcome {
+        guard let deep else { return .read(nil, nil) }
+        now("בודק את הלחישה")
+        let (heard, packed) = await Task.detached(priority: .userInitiated) { () -> (Heard, Data?) in
+            let heard = Heard(measures: Hush.measure(sound: clip.audio, offset: clip.soundOffset, crops: c))
+            return (heard, heard.kept ? Coach.packedSound(clip.audio, offset: clip.soundOffset, heard: heard, mic: mic) : nil)
+        }.value
+        var whispered = Whispered(sound: heard), text: String?
+        if heard.withLips {
+            do {
+                if ears.state != .ready {
+                    now("טוען את מודל התמלול, אחרי עדכון זה יכול לקחת כמה דקות")
+                    await roomToHear(ears)
+                    try await ears.load()
+                }
+                now("מקשיב ללחישה")
+                text = try await ears.transcribe(clip.audio, language: language)
+            } catch {
+                whispered.failed = true
+            }
+        }
+        await roomToRead(ears)
+        now("המודל קורא את השפתיים")
+        let r = try await deep.read(c, with: id, known: candidates, heard: text)
+        whispered.text = r.heard
+        var reading = shown(r)
+        reading.whisper = whispered
+        var tested = await Coach.tested(c, nil)
+        tested?.sound = packed
+        return .read(reading, tested)
+    }
+
+    /// What the transcriber takes as it loads and works, and what a model from
+    /// the computer does (DeepModels.needs), with some to spare, in MB.
+    nonisolated private static let earsNeed = 1600, lipsNeed = 1200
+
+    /// Makes room for the transcriber: beside the model from the computer when
+    /// iOS lets the app have both, else in its place, one after the other.
+    private func roomToHear(_ ears: Transcriber) async {
+        guard ears.state != .ready, ears.state != .loading, (1..<Self.earsNeed).contains(Self.freeMB) else { return }
+        deep?.unload()
+        waitsForMemory = true
+        _ = await Self.waitForMemory(mb: Self.earsNeed, seconds: 10)
+        waitsForMemory = false
+    }
+
+    /// Makes room for the model from the computer, if it is not in memory.
+    private func roomToRead(_ ears: Transcriber) async {
+        if !deepInMemory, (1..<Self.lipsNeed).contains(Self.freeMB) { await ears.unload()?.value }
+    }
+
+    /// Both in memory before the first whisper of the test mode, when they fit.
+    func prepareToHear(_ ears: Transcriber) async {
+        guard let deep, let id = deep.chosen, !training else { return }
+        unloadEncoder()
+        await roomToRead(ears)
+        guard (try? await deep.load(id)) != nil, deep.chosen == id, !(1..<Self.earsNeed).contains(Self.freeMB) else { return }
+        _ = try? await ears.load()
     }
 
     /// A clip cut to its mouth crops and packed (Mouths): what a recording is
@@ -666,7 +772,7 @@ final class Coach: ObservableObject {
         if let f = clip.features {
             entry = try add(text: text, features: f, mouth: keepMouths ? clip.mouth : nil)
         } else {
-            entry = try save(text: text, prepared: Prepared(mouth: clip.mouth, frames: clip.frames))
+            entry = try save(text: text, prepared: Prepared(mouth: clip.mouth, frames: clip.frames, sound: clip.sound))
             refreshWords()
         }
         return Taught(entry: entry, added: addPhrases(text).added > 0)
@@ -843,12 +949,13 @@ final class Coach: ObservableObject {
 
     // MARK: the person's verdicts
 
-    /// Keeps the person's verdict on what the model of the test mode just read.
+    /// Keeps the person's verdict on what the model of the test mode just read
+    /// (`whisper`: by the sound too).
     @discardableResult
-    func judge(right: Bool) -> Judgment? {
+    func judge(right: Bool, whisper: Bool = false) -> Judgment? {
         let j: Judgment
         if let id = deep?.chosen {
-            j = Judgment(date: Date(), version: 0, right: right, model: id)
+            j = Judgment(date: Date(), version: 0, right: right, model: id, whisper: whisper ? true : nil)
         } else if let model {
             j = Judgment(date: Date(), version: model.version, right: right)
         } else if hasStock {
@@ -874,8 +981,11 @@ final class Coach: ObservableObject {
     /// Right and total verdicts for one version of the model trained here.
     func verdicts(version: Int) -> (right: Int, total: Int) { verdicts { $0.model == nil && $0.version == version } }
 
-    /// The same for a model from the computer.
-    func verdicts(model: String) -> (right: Int, total: Int) { verdicts { $0.model == model } }
+    /// The same for a model from the computer: by the lips alone, or by a
+    /// whisper's sound too.
+    func verdicts(model: String, whisper: Bool = false) -> (right: Int, total: Int) {
+        verdicts { $0.model == model && ($0.whisper ?? false) == whisper }
+    }
 
     private func verdicts(_ of: (Judgment) -> Bool) -> (right: Int, total: Int) {
         let js = judgments.filter(of)

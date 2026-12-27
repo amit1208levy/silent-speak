@@ -142,14 +142,15 @@ final class DeepModels: ObservableObject {
         try Task.checkCancellation()
     }
 
-    /// Reads a clip's mouth crops with one of the models.
-    func read(_ crops: [[UInt8]], with id: String, known: [String]) async throws -> DeepReader.Reading {
+    /// Reads a clip's mouth crops with one of the models, and checks what was
+    /// heard in it, if anything was, against them.
+    func read(_ crops: [[UInt8]], with id: String, known: [String], heard: String? = nil) async throws -> DeepReader.Reading {
         guard crops.count <= Encoder.maxFrames else { throw Encoder.Failure.tooLong }
         do {
             let reader = try await load(id)
             CrashWatch.shared.doing("המודל מהמחשב קורא (\(crops.count) פריימים)")
             defer { CrashWatch.shared.doing("המודל מהמחשב סיים לקרוא") }
-            return try await ModelGate.alone { try reader.read(crops, known: known) }
+            return try await ModelGate.alone { try reader.read(crops, known: known, heard: heard) }
         } catch {
             note(error)
             throw Failure.notRead
