@@ -149,6 +149,36 @@ func json<T: Decodable>(_ s: String?, _: T.Type) throws -> T {
         }
         #expect(info.epochs >= 1)
     }
+
+    /// What is said while a model trains is read beside the training: from
+    /// another thread, on the same GPU (CI's app job tries this on a Mac's).
+    @Test func lipsAreReadBesideATraining() async throws {
+        let encoder = try MouthEncoder(EnglishTests.encoder), english = try StockModel(EnglishTests.reader)
+        let clip = try EnglishTests.crops([0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3])
+        let alone = try encoder.features(clip), said = try english.read(alone)
+        var rng = SeededRandom(seed: 11)
+        let train = (0..<40).map { k in
+            Sample(features: Features(frames: 20 + k, width: 32, values: (0..<(20 + k) * 32).map { _ in Float.random(in: -1...1, using: &rng) }),
+                   text: ["ab", "bca", "cab"][k % 3])
+        }
+        let ended = Counter()
+        let training = Task.detached { () -> Int in
+            defer { ended.add() }
+            return Compute.onBigStack {
+                Trainer.fit(train: train, dev: [], vocab: PersonalModel.buildVocab(train.map(\.text)), maxSeconds: 4, hiddenSize: 32).1.epochs
+            }
+        }
+        var times = 0
+        while ended.value == 0 {
+            let f = try encoder.features(clip)
+            #expect(MouthEncoder.difference(f.values, alone.values, alone.width) < 0.01)
+            #expect(try english.read(f) == said)
+            times += 1
+        }
+        #expect(await training.value > 0)
+        #expect(times > 1)
+        print("beside: \(times) clips read in \(await training.value) rounds of training")
+    }
 }
 
 @Suite struct BatchTests {

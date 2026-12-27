@@ -267,10 +267,10 @@ jobs:
       # LipKit's own tests (above) have only a processor, and Apple's GPU counts
       # in its own ways: what reads is tried on this Mac's, with the files just
       # put in the app: the lip encoder and English's reader on a clip that
-      # reads as a sentence, and the deep reader with a model of nobody's lips.
-      # So are the pictures of an export, which Apple's own code makes.
-      # In this job, because GitHub is short of Macs: a job that gets none in 15
-      # minutes is cancelled.
+      # reads as a sentence, also while a model trains, and the deep reader with
+      # a model of nobody's lips. So are the pictures of an export, which Apple's
+      # own code makes. In this job, because GitHub is short of Macs: a job that
+      # gets none in 15 minutes is cancelled.
       - name: Read with the app's models, and make an export's pictures
         if: ${{ !cancelled() && env.UPLOAD != 'true' }}
         working-directory: ios/LipKit
@@ -281,9 +281,9 @@ jobs:
           xcodebuild test -scheme LipKit-Package -destination platform=macOS \
             -configuration Release ENABLE_TESTABILITY=YES \
             -only-testing:LipKitTests/DeepTests -only-testing:LipKitTests/EnglishTests \
-            -only-testing:LipKitTests/MouthSheetTests \
+            -only-testing:LipKitTests/MouthSheetTests "-only-testing:LipKitTests/TrainingTests/lipsAreReadBesideATraining()" \
             > "$RUNNER_TEMP/test.log" 2>&1 || failed=1
-          grep -E "error:|whole size:|english:|✔|✘|↳|\*\*" "$RUNNER_TEMP/test.log" || true
+          grep -E "error:|whole size:|english:|beside:|✔|✘|↳|\*\*" "$RUNNER_TEMP/test.log" || true
           if [ -n "${failed:-}" ]; then tail -100 "$RUNNER_TEMP/test.log"; exit 1; fi
       - name: Sign and upload to TestFlight
         if: env.UPLOAD == 'true'
