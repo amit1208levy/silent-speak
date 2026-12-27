@@ -16,6 +16,8 @@ struct TeachView: View {
     @EnvironmentObject var coach: Coach
     @State private var text = ""
     @State private var failed = false
+    /// Saving, once the keyboard has gone (Keyboard).
+    @State private var saving = false
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -38,12 +40,17 @@ struct TeachView: View {
                 ForEach(guesses, id: \.self) { guess in
                     Button(guess) { save(guess) }
                         .buttonStyle(.bordered)
+                        .disabled(saving)
                 }
                 TextField("או כתוב כאן מה אמרת", text: $text, axis: .vertical)
                     .environment(\.layoutDirection, coach.language.isRTL ? .rightToLeft : .leftToRight)
                     .font(.title3)
                     .lineLimit(1...4)
                     .textFieldStyle(.roundedBorder)
+                    // What was said, as typed: not a word that autocorrection
+                    // guessed. It also keeps the keyboard from working on the
+                    // text while it is saved (Keyboard).
+                    .autocorrectionDisabled()
                     .focused($typing)
                 if !text.isEmpty, let problem = Coach.textProblem(text, language: coach.language) {
                     Text(problem).font(.footnote).foregroundStyle(.orange)
@@ -54,7 +61,7 @@ struct TeachView: View {
                     Text(reading.personal ? "למד את המודל" : "שמור לאימון").frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(Coach.textProblem(text, language: coach.language) != nil || unchanged)
+                .disabled(saving || Coach.textProblem(text, language: coach.language) != nil || unchanged)
                 Text("ההקלטה תישמר לאימון, מוצפנת ורק בטלפון" + (reading.personal ? ", והמודל יזהה את המשפט הזה מעכשיו" : "")
                      + ". בלי זה היא לא נשמרת.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -68,13 +75,20 @@ struct TeachView: View {
         .onAppear { if !right, !reading.personal, text.isEmpty { text = reading.stock ?? "" } }
     }
 
+    /// Saved once the keyboard has gone: this box goes then, and iOS's
+    /// keyboard got stuck when both happened at once (Keyboard).
     private func save(_ said: String) {
+        guard !saving else { return }
+        saving = true
         typing = false
-        do {
-            taught = try coach.teach(said, clip)
-            failed = false
-        } catch {
-            failed = true
+        Keyboard.close {
+            do {
+                taught = try coach.teach(said, clip)
+                failed = false
+            } catch {
+                failed = true
+            }
+            saving = false
         }
     }
 
@@ -102,6 +116,7 @@ struct PhrasesView: View {
     @EnvironmentObject var coach: Coach
     @State private var text = ""
     @State private var note: String?
+    @State private var adding = false
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -110,9 +125,10 @@ struct PhrasesView: View {
                 TextEditor(text: $text)
                     .environment(\.layoutDirection, coach.language.isRTL ? .rightToLeft : .leftToRight)
                     .frame(minHeight: 110)
+                    .autocorrectionDisabled()                 // as in TeachView
                     .focused($typing)
                 Button("הוסף") { add() }
-                    .disabled(text.allSatisfy(\.isWhitespace))
+                    .disabled(adding || text.allSatisfy(\.isWhitespace))
                 if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
             } header: {
                 Text("משפטים חדשים")
@@ -132,12 +148,18 @@ struct PhrasesView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    /// Added once the keyboard has gone, as the box is emptied then (Keyboard).
     private func add() {
-        let (added, refused) = coach.addPhrases(text)
+        guard !adding else { return }
+        adding = true
         typing = false
-        // What cannot be added stays, to be corrected.
-        text = refused.joined(separator: "\n")
-        note = (added > 0 ? "נוספו \(added)." : refused.isEmpty ? "המודל כבר מכיר את זה." : "")
-            + (refused.first.flatMap { Coach.textProblem($0, language: coach.language) }.map { " לא נוסף מה שנשאר למעלה. \($0)" } ?? "")
+        Keyboard.close {
+            let (added, refused) = coach.addPhrases(text)
+            // What cannot be added stays, to be corrected.
+            text = refused.joined(separator: "\n")
+            note = (added > 0 ? "נוספו \(added)." : refused.isEmpty ? "המודל כבר מכיר את זה." : "")
+                + (refused.first.flatMap { Coach.textProblem($0, language: coach.language) }.map { " לא נוסף מה שנשאר למעלה. \($0)" } ?? "")
+            adding = false
+        }
     }
 }
