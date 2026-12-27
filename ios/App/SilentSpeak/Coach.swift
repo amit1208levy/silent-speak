@@ -166,6 +166,9 @@ final class Coach: ObservableObject {
     /// The reading model loads once per launch, in a few seconds.
     @Published private(set) var encoderReady = false
     @Published private(set) var encoderFailed = false
+    /// A model waits until iOS has memory for it. The screen says so: the
+    /// person could not tell that from a model that does not load.
+    @Published private(set) var waitsForMemory = false
     private let stopFlag = Flag()
     /// Set while the app is not in front: training then runs on the CPU.
     private let away = Flag()
@@ -297,7 +300,7 @@ final class Coach: ObservableObject {
         let task = Task { () async throws -> Encoder in
             // It takes 370 MB, and some more while it reads. After an update
             // iOS may be preparing the transcriber, for minutes, in memory too.
-            _ = await Self.waitForMemory(mb: 700, seconds: 300)
+            await room(mb: 700)
             let e = try await alone { try Encoder() }
             CrashWatch.shared.doing("מודל הקריאה נטען")
             return e
@@ -332,6 +335,13 @@ final class Coach: ObservableObject {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return freeMB
+    }
+
+    /// Waits, at most five minutes, until there is memory for a model.
+    private func room(mb: Int) async {
+        waitsForMemory = (1..<mb).contains(Self.freeMB)
+        _ = await Self.waitForMemory(mb: mb, seconds: 300)
+        waitsForMemory = false
     }
 
     /// Takes over another coach's encoder (the same model for every
@@ -379,7 +389,7 @@ final class Coach: ObservableObject {
     private func gpuRefused() async {
         let front = !away.isSet
         if !front { gpuNeedsClearing = true }
-        await Task.detached { Compute.clearStaleErrors(gpu: front) }.value
+        try? await ModelGate.alone { Compute.clearStaleErrors(gpu: front) }
     }
 
     /// A clip of the test mode. It is kept in memory only, and only until the
@@ -750,7 +760,7 @@ final class Coach: ObservableObject {
             stockState = .loading
             CrashWatch.shared.doing("טוען את הקורא המוכן לאנגלית (פנוי \(Self.freeMB) MB)")
             stockTask = Task {
-                _ = await Self.waitForMemory(mb: 300, seconds: 300)
+                await room(mb: 300)
                 let stock = try await alone { try StockModel() }
                 CrashWatch.shared.doing("הקורא המוכן נטען")
                 return stock
