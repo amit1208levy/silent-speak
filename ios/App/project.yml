@@ -53,8 +53,14 @@ targets:
         type: folder
         buildPhase: resources
         optional: true
+      # The lip encoder and English's ready reader (ios/tools/lip_files.py);
+      # put here by CI too (the encoder job), and also optional.
+      - path: Lips
+        type: folder
+        buildPhase: resources
+        optional: true
       # What reading with a model from the computer needs (silentspeak/phone.py);
-      # put here by CI too (the deep job), and also optional.
+      # the same (the deep job).
       - path: Deep
         type: folder
         buildPhase: resources

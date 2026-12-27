@@ -494,6 +494,11 @@ struct RecordView: View {
         }
     }
 
+    /// Why a model takes long to load, if it is known.
+    private var heldUp: String {
+        coach.waitsForMemory ? " מחכה שיתפנה זיכרון בטלפון." : transcriber.state == .loading ? " גם מודל התמלול נטען עכשיו, וזה מאט." : ""
+    }
+
     /// The model from the computer that reads in this mode, if any.
     private var deepModel: DeepModels.Model? { mode == .test ? coach.deep?.current : nil }
 
@@ -507,7 +512,7 @@ struct RecordView: View {
         } else if coach.canRecord, !coach.encoderReady {
             HStack(spacing: 8) {
                 ProgressView()
-                Text("מכין את מודל הקריאה…" + (mode == .test ? "" : " אפשר להקליט בינתיים, הכול נשמר."))
+                Text("מכין את מודל הקריאה…" + heldUp + (mode == .test ? "" : " אפשר להקליט בינתיים, הכול נשמר."))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -551,7 +556,7 @@ struct RecordView: View {
             if coach.stockState == .loading {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("טוען את הקורא לאנגלית… מיד אחרי עדכון זה יכול לקחת כמה דקות.")
+                    Text("טוען את הקורא לאנגלית…" + heldUp)
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } else if coach.stockState == .failed {

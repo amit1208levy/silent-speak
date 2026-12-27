@@ -24,7 +24,7 @@ final class Transcriber: ObservableObject {
     /// app inside Metal's graph framework (builds 86, 97 and 99), the last
     /// time with only 0.5 GB in use. Before its first use after each install,
     /// iOS prepares the model for the Neural Engine, which can take minutes:
-    /// prepareOnce() does it at launch, in the background.
+    /// prepareOnce() does it at launch, in the background, for whoever uses it.
     static let compute = ModelComputeOptions(melCompute: .cpuOnly,
                                              audioEncoderCompute: .cpuAndNeuralEngine,
                                              textDecoderCompute: .cpuAndNeuralEngine)
@@ -32,18 +32,20 @@ final class Transcriber: ObservableObject {
     /// Set when someone other than prepareOnce() asked for the model: it is
     /// then kept after preparing.
     private var wanted = false
+    /// Whether it was ever used here, and the last build that iOS prepared it for.
+    private static let usedKey = "whisper.used", preparedKey = "whisper.preparedBuild"
+    private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
 
     /// Once per build, at launch: loads the model, which makes iOS prepare it
     /// for the Neural Engine (kept by iOS until the app is updated), then lets
-    /// go of it again unless it is wanted meanwhile.
+    /// go of it again unless it is wanted meanwhile. Only on a phone where it
+    /// was ever used: for minutes it takes a gigabyte, and the phone's strength,
+    /// from the models that read lips.
     func prepareOnce() async {
-        guard Self.isBundled else { return }
-        let key = "whisper.preparedBuild"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        guard UserDefaults.standard.string(forKey: key) != build else { return }
+        guard Self.isBundled, UserDefaults.standard.bool(forKey: Self.usedKey),
+              UserDefaults.standard.string(forKey: Self.preparedKey) != Self.build else { return }
         let before = task != nil
         guard (try? await load(keep: false)) != nil else { return }
-        UserDefaults.standard.set(build, forKey: key)
         if !before, !wanted { unload() }
     }
 
@@ -51,7 +53,10 @@ final class Transcriber: ObservableObject {
     @discardableResult
     func load(keep: Bool = true) async throws -> WhisperKit {
         guard let folder = Self.folder else { throw Failure.missing }
-        if keep { wanted = true }
+        if keep {
+            wanted = true
+            UserDefaults.standard.set(true, forKey: Self.usedKey)
+        }
         if task == nil {
             state = .loading
             CrashWatch.shared.doing("טוען את מודל התמלול")
@@ -67,6 +72,7 @@ final class Transcriber: ObservableObject {
             let kit = try await task!.value
             if state != .ready { CrashWatch.shared.doing("מודל התמלול נטען") }
             state = .ready
+            UserDefaults.standard.set(Self.build, forKey: Self.preparedKey)
             return kit
         } catch {
             task = nil

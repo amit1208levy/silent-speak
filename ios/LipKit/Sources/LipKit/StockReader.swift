@@ -2,9 +2,8 @@ import Foundation
 
 /// The visual model's own English reader (Auto-AVSR, trained on English
 /// talks), after the encoder: it reads English with no recordings of the
-/// person at all. The app runs its two parts with Core ML
-/// (ios/tools/convert_reader.py); this is the decoding around them, without
-/// Core ML, so that it can be tested anywhere.
+/// person at all. StockModel computes its two parts; this is the decoding
+/// around them.
 ///
 /// The attention decoder writes the sentence one token at a time (the most
 /// likely each time); the CTC head's best path is the check: when the
@@ -14,7 +13,7 @@ public struct StockReader: Sendable {
     /// pieces ("▁" starts a word).
     public let tokens: [String]
     public var eos: Int { tokens.count - 1 }
-    /// The decoder takes at most this many tokens (convert_reader.py).
+    /// No sentence is written longer than this.
     public static let maxTokens = 128
 
     /// `units`: the authors' unigram5000_units.txt (a piece and its number

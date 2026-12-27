@@ -73,12 +73,9 @@ public final class DeepReader: @unchecked Sendable {
         let file = try Tensors(person), card = try DeepCard(file)
         let published = try Tensors(Data(contentsOf: encoder, options: .alwaysMapped))
         guard published.notes["encoder"] == card.encoder else { throw ModelError.badFile }
-        let network = try withError { try Compute.run { try DeepNetwork(person: file, encoder: published, type: type) } }
+        let network = try DeepNetwork(person: file, encoder: published, type: type)
         guard network.outputs == Pronouncer.vocab.count + 1 else { throw ModelError.badFile }
-        var gpu = false
-        do { gpu = try Self.works(network, file) } catch where !Compute.isBackgroundRefusal(error.localizedDescription) {}
-        guard try gpu || Device.withDefaultDevice(.cpu, { try Self.works(network, file) }) else { throw ModelError.badFile }
-        self.gpu = gpu
+        gpu = try Compute.check { try Self.works(network, file) }
         self.card = card
         self.network = network
         self.words = try Trigrams(words)
@@ -99,19 +96,15 @@ public final class DeepReader: @unchecked Sendable {
         guard let shape = file.shape("check.mouth"), shape.count == 3, shape[0] <= 100, shape[1] * shape[2] == side
         else { throw ModelError.badFile }
         let mouth = try file.bytes("check.mouth")
-        return try withError {
-            let reads = try file.array("check.reads", [shape[0] * network.steps, network.outputs]).asArray(Float.self)
-            let mine = Compute.run { network.logProbs((0..<shape[0]).map { [UInt8](mouth[$0 * side ..< ($0 + 1) * side]) }) }
-            return zip(mine, reads).allSatisfy { abs(exp($0) - exp($1)) < tolerance }      // false for not-a-number too
-        }
+        let reads = try file.array("check.reads", [shape[0] * network.steps, network.outputs]).asArray(Float.self)
+        let mine = try network.logProbs((0..<shape[0]).map { [UInt8](mouth[$0 * side ..< ($0 + 1) * side]) })
+        return zip(mine, reads).allSatisfy { abs(exp($0) - exp($1)) < tolerance }      // false for not-a-number too
     }
 
     /// The log-probability of every sound at every step, row by row. Throws
     /// when the device refuses the work (the app left the screen).
     public func logProbs(_ crops: [[UInt8]]) throws -> [Float] {
-        try withError {
-            gpu ? Compute.run { network.logProbs(crops) } : Device.withDefaultDevice(.cpu) { network.logProbs(crops) }
-        }
+        try Compute.run(gpu: gpu) { try network.logProbs(crops) }
     }
 
     /// - known: sentences to choose from, beside the ones the model learned from.

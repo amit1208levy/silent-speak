@@ -42,8 +42,8 @@ struct SilentSpeakApp: App {
             }
             .onChange(of: phase, initial: true) { _, p in CrashWatch.shared.front(p == .active) }
             // The lip encoder first, which readings and recordings wait for;
-            // then the transcriber, prepared for the Neural Engine once per
-            // build, for minutes.
+            // then the transcriber, if it is ever used here, prepared for the
+            // Neural Engine once per build, for minutes.
             .task {
                 _ = try? await coaches.current.loadEncoder()
                 await transcriber.prepareOnce()

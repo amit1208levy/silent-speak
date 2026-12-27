@@ -1,14 +1,15 @@
 import Foundation
 import LipKit
 
-/// The visual encoder that the build puts in the app
-/// (ios/tools/convert_encoder.py); a build without it still runs, with
-/// recording turned off. Not named LipEncoder: Xcode makes a class of that
-/// name from the model's file.
+/// The lip encoder that the build puts in the app: with English's reader, in
+/// the "Lips" folder, made by CI (ios/tools/lip_files.py). A build without it
+/// still runs, with recording turned off.
 typealias Encoder = MouthEncoder
 
 extension MouthEncoder {
-    private static var bundled: URL? { Bundle.main.url(forResource: "LipEncoder", withExtension: "mlmodelc") }
+    private static var bundled: URL? {
+        Bundle.main.url(forResource: "lip_encoder", withExtension: "safetensors", subdirectory: "Lips")
+    }
 
     static var isBundled: Bool { bundled != nil }
 
