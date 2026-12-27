@@ -210,6 +210,42 @@ instead of 5½), in one of the rounds, it got 52% of the sounds wrong instead of
 45%, and picked 16 of 19 known sentences instead of all. Record the way you will
 use it: mouthed without sound, if that is the plan.
 
+### Is a new model better?
+
+With more recordings, look at them first: pictures of every day should show the
+mouth, sharp and lit, moving, and not cut at the ends. Then train twice, and
+compare the two models on a day that neither has seen (`measure.py`):
+
+```bash
+.venv/bin/python ios/tools/read_export.py EXPORT.zip                                     # how many there are
+.venv/bin/python -m silentspeak.measure EXPORT.zip --read 2027-01-20                      # learned from all before that day
+.venv/bin/python -m silentspeak.measure EXPORT.zip --read 2027-01-20 --before 2027-01-10  # only from what the old model had
+```
+
+Both read the same recordings, so the numbers can be compared, which those of
+`deep test` on two exports cannot. It prints totals, no sentences. Another random
+start alone moves the sounds by up to 3 points. `--to MODEL.pt` keeps the model,
+and `deep phone OUT.lips --name NAME --from MODEL.pt` makes the app's file of it.
+
+The person above, with a whole day left out (29 recordings):
+
+| Learned from | Sounds wrong |
+|---|---|
+| 1¼ minutes | 65% |
+| 2½ minutes | 50% |
+| 4¾ minutes | 44% |
+
+Learned from the most of these, the model picked all 29 known sentences right,
+and got 80% of the words wrong in the ones it did not know. Nine short sentences
+said without a voice, in another hour, were harder: 51% of the sounds wrong.
+
+What did not help, on these few recordings, and so is not in the code: learning
+first from English speakers; averaging networks, their weights or the mirrored
+view; correcting or softening what the network writes; two looks at a clip that
+must agree (CR-CTC); resting lips added at both ends; only the first six layers
+of the encoder. A second output that reads the sixth layer did a little better
+(42% of the sounds wrong), within chance. Tuning the image layers was not tried.
+
 ### Its sources
 
 - Encoder: ViSpeR (Narayan et al., 2024), [CC BY-NC 2.0](https://creativecommons.org/licenses/by-nc/2.0/),
