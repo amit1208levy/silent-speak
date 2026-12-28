@@ -14,6 +14,7 @@ final class BarView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        backgroundColor = Look.touched
         lips.layer.cornerCurve = .continuous
         lips.addAction(UIAction { [weak self] _ in self?.model?.tapLips() }, for: .touchDown)
         message.addAction(UIAction { [weak self] _ in self?.model?.tapLips() }, for: .touchUpInside)

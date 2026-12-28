@@ -4,6 +4,9 @@ import UIKit
 /// The colours of the iPhone's keys.
 struct Look {
     let dark: Bool
+    /// Not seen, but not quite clear: iOS keeps from an installed keyboard the
+    /// touches where nothing is drawn, as between two keys.
+    static let touched = UIColor(white: 0.5, alpha: 0.01)
     var key: UIColor { dark ? UIColor(white: 1, alpha: 0.16) : .white }
     /// A key that is held down, and is no letter.
     var pressed: UIColor { dark ? UIColor(white: 1, alpha: 0.32) : UIColor(red: 0.78, green: 0.79, blue: 0.82, alpha: 1) }
@@ -31,6 +34,7 @@ final class BoardView: UIView {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         clipsToBounds = false
+        backgroundColor = Look.touched
         rise.isHidden = true
         addSubview(rise)
     }
