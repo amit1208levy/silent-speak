@@ -233,8 +233,19 @@ the background some of the ways to find a face: `FaceFinder.swift` tries several
 and while there is no face the window shows the camera's picture with the way in
 use and what the others said. A camera that iOS stopped, or that
 sends only black, is said there too, and one that stopped is started again. A shortcut
-(`WindowShortcut.swift`) opens the app and that window. The keyboard needs "full access",
-without which iOS keeps it from its app, and has no code for the network.
+(`WindowShortcut.swift`) opens the app and that window. With the whisper option
+the microphone is on too, and a clip is read from its sound and the lips together,
+as in the test mode; until the transcriber is ready, by the lips alone. The
+keyboard needs "full access", without which iOS keeps it from its app, and has no
+code for the network.
+
+The keys are laid out as the iPhone's own (`Board.swift`, measured on iOS 27), and
+click when iOS's keyboard clicks are on. iOS gives a keyboard neither Apple's
+corrections nor its next words, so both are the app's: `Speller.swift` knows the
+word lists in `sentences/` and corrects a word that is one likely slip away from
+a far commoner one, and `Typist.swift` does it as a word ends, with the word as
+typed offered back. Names come from iOS's own list for keyboards. All of it is
+in memory while the keyboard is up, and nothing typed is kept.
 
 How a recording flows: the camera (30 frames a second, upright, not
 mirrored) gives grey frames and Vision's face regions, reduced to four points

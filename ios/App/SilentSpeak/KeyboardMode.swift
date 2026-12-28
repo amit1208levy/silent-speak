@@ -37,6 +37,8 @@ final class KeyboardMode: NSObject, ObservableObject {
     private var goingBack = false
     private var coach: Coach?
     private var camera: Camera?
+    /// The transcriber, when a whisper's sound is read beside the lips.
+    private var ears: Transcriber?
     private var watched: Set<AnyCancellable> = []
     private var clock: Timer?
     private var used = Date()
@@ -56,7 +58,9 @@ final class KeyboardMode: NSObject, ObservableObject {
 
     // MARK: on and off
 
-    func start(_ coach: Coach, _ camera: Camera, _ transcriber: Transcriber) {
+    /// With `whisper` the microphone is on too, and a clip is read from its
+    /// sound and the lips together, as in the test mode.
+    func start(_ coach: Coach, _ camera: Camera, _ transcriber: Transcriber, whisper: Bool) {
         guard !isOn else { return }
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return fail("הטלפון הזה לא תומך בחלון צף.") }
         guard let store = LinkStore() else { return fail("הגרסה הזאת לא נחתמה עם הקשר למקלדת.") }
@@ -71,6 +75,11 @@ final class KeyboardMode: NSObject, ObservableObject {
         interrupted = false
         silent = false
         cameraNote = ""
+        ears = whisper && Self.canHear(coach) ? transcriber : nil
+        if ears != nil {
+            camera.keepsAudio = true
+            camera.enableAudio()
+        }
         camera.showInWindow(true) { [weak self] in self?.reachedLongest() }
         watch(camera)
         bell = store.listen(to: .ask) { [weak self] in
@@ -84,11 +93,16 @@ final class KeyboardMode: NSObject, ObservableObject {
             guard await camera.keepInBackground(true) else {
                 return end(because: "כדי שהמצלמה תעבוד מעל אפליקציות אחרות צריך iOS 18 או חדש יותר.")
             }
-            await transcriber.unload()?.value
+            if ears == nil { await transcriber.unload()?.value }
             guard stage == .starting else { return }
             guard await coach.prepareToRead() else { return end(because: "לא הצלחתי לטעון את המודל שקורא.") }
             guard stage == .starting else { return }
             await float()
+            // The transcriber after that: iOS may take minutes to prepare it,
+            // and until it is there, or if it does not fit, the lips are read alone.
+            guard stage == .on, let ears else { return }
+            await coach.prepareToHear(ears)
+            if stage != .on { ears.unload() }                 // turned off meanwhile
         }
     }
 
@@ -152,6 +166,8 @@ final class KeyboardMode: NSObject, ObservableObject {
         pip?.stopPictureInPicture()
         pip?.contentSource = nil
         if let camera {
+            camera.keepsAudio = false
+            if ears != nil { camera.disableAudio() }
             camera.showInWindow(false)
             let front = UIApplication.shared.applicationState != .background
             Task {
@@ -162,6 +178,8 @@ final class KeyboardMode: NSObject, ObservableObject {
         camera = nil
         // Its place is for whatever the next screen needs.
         coach?.deep?.unload()
+        ears?.unload()
+        ears = nil
         coach = nil
     }
 
@@ -197,6 +215,10 @@ final class KeyboardMode: NSObject, ObservableObject {
         center.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
             .sink { [weak self] _ in self?.stop() }.store(in: &watched)
     }
+
+    /// Something reads a whisper's sound with the lips: the transcriber, and a
+    /// model from the computer that checks it.
+    static func canHear(_ coach: Coach) -> Bool { Transcriber.isBundled && coach.deep?.chosen != nil }
 
     // MARK: what the keyboard asks
 
@@ -240,13 +262,14 @@ final class KeyboardMode: NSObject, ObservableObject {
         tell()
     }
 
-    /// Reads the clip by the lips, with whoever reads in the test mode.
+    /// Reads the clip, with whoever reads in the test mode.
     private func finish() {
         guard let camera, let coach, let clip = side.clip else { return }
         beganAt = nil
         camera.stopRecording { [weak self] frames in
             guard let self, self.isOn, self.side.phase == .reading, self.side.clip == clip else { return }
-            coach.enqueue(frames, text: nil) { [weak self] outcome in
+            // The transcriber only when it is there: nobody waits minutes for it here.
+            coach.enqueue(frames, text: nil, ears: self.ears?.state == .ready ? self.ears : nil) { [weak self] outcome in
                 guard let self, self.isOn, self.side.clip == clip else { return }
                 switch outcome {
                 case let .read(reading, _):
@@ -438,6 +461,8 @@ struct KeyboardModeView: View {
     @EnvironmentObject var transcriber: Transcriber
     @StateObject private var mode = KeyboardMode()
     @ObservedObject private var asked = WindowRequest.shared
+    /// Off by itself for whoever never wants the microphone.
+    @AppStorage("keyboard.whisper") private var whisper = true
 
     var body: some View {
         ScrollView {
@@ -447,12 +472,13 @@ struct KeyboardModeView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     .opacity(mode.isOn ? 1 : 0.35)
                 status
-                Button { mode.isOn ? mode.stop() : mode.start(coach, camera, transcriber) } label: {
+                Button { mode.isOn ? mode.stop() : start() } label: {
                     Text(mode.isOn ? "כבה" : "הפעל מצב מקלדת").font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 52)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(mode.isOn ? Color.red : Color.accentColor)
                 .disabled(!mode.isOn && !canStart)
+                if KeyboardMode.canHear(coach) { hearing }
                 help
             }
             .padding()
@@ -464,8 +490,26 @@ struct KeyboardModeView: View {
         // The shortcut: as soon as the button could be pressed.
         .onChange(of: asked.waiting && (mode.isOn || canStart), initial: true) { _, now in
             guard now else { return }
-            mode.isOn ? mode.show() : mode.start(coach, camera, transcriber)
+            mode.isOn ? mode.show() : start()
         }
+    }
+
+    private func start() { mode.start(coach, camera, transcriber, whisper: whisper) }
+
+    /// Whether the sound of a whisper is read too, and whether it can be yet.
+    private var hearing: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("לחישה: לקרוא גם מהקול", isOn: $whisper).disabled(mode.isOn)
+            if whisper, mode.stage == .on {
+                Text(camera.mic == .denied ? "אין גישה למיקרופון, אז קוראים מהשפתיים בלבד. אפשר לתת אותה בהגדרות ← Silent Speak."
+                     : transcriber.state == .ready ? "מודל הלחישה מוכן."
+                     : transcriber.state == .loading ? "מודל הלחישה נטען. אחרי עדכון זה יכול לקחת כמה דקות, ובינתיים קוראים מהשפתיים בלבד."
+                     : "מודל הלחישה לא נטען, אז קוראים מהשפתיים בלבד.")
+            } else {
+                Text("תלחש, או תזיז רק את השפתיים. המיקרופון דולק כל עוד החלון פתוח, אבל נשמע רק מה שבין הקשה להקשה, והקול לא נשמר ולא יוצא מהטלפון.")
+            }
+        }
+        .font(.footnote).foregroundStyle(.secondary)
     }
 
     private var canStart: Bool { camera.state == .running && coach.canType && coach.pending == 0 }
@@ -478,13 +522,13 @@ struct KeyboardModeView: View {
             } else if !coach.canType {
                 Text("עוד אין מודל שקורא בשפה הזאת.").foregroundStyle(.orange)
             } else {
-                Text("חלון קטן יישאר מעל כל אפליקציה, והמקלדת תקליד מה שתגיד בלי קול.")
+                Text("חלון קטן יישאר מעל כל אפליקציה, והמקלדת תקליד מה שתגיד בלי קול או בלחישה.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
         case .starting:
             HStack(spacing: 8) { ProgressView(); Text("טוען את המודל…").foregroundStyle(.secondary) }
         case .on:
-            Text("פועל. עבור לאפליקציה שבה אתה כותב, ובחר במקלדת Silent Speak.")
+            Text("פועל. עבור לאפליקציה שבה אתה כותב, ובחר במקלדת Silent Speak. כפתור הפה הוא בפס שמעל המקשים: הקשה להתחיל, והקשה לסיים.")
                 .multilineTextAlignment(.center)
         case let .failed(why):
             Text(why).foregroundStyle(.orange).multilineTextAlignment(.center)
@@ -496,6 +540,7 @@ struct KeyboardModeView: View {
             Text("פעם אחת, כדי להוסיף את המקלדת:").font(.headline)
             Text("1. הגדרות ← כללי ← מקלדת ← מקלדות ← הוספת מקלדת חדשה ← Silent Speak.")
             Text("2. באותו מסך: Silent Speak ← אפשר גישה מלאה. בלי זה iOS לא נותן למקלדת לדבר עם האפליקציה.")
+            Text("המקשים מצלצלים כשהצליל דולק בהגדרות ← צלילים ורטט ← משוב מקלדת, והטלפון לא על שקט. התיקון האוטומטי וההצעות עובדים בתוך הטלפון.")
             Text("קיצור דרך לחלון:").font(.headline)
             Text("הגדרות ← כפתור הפעולה ← קיצור דרך ← Silent Speak ← חלון המקלדת. אפשר גם להוסיף אותו למרכז הבקרה או למסך הבית מתוך האפליקציה קיצורי דרך.")
             Text("האפליקציה תיפתח לרגע, כי iOS מדליק מצלמה רק לאפליקציה פתוחה. אחרי שהחלון עולה, החלק ימינה על הפס שבתחתית המסך כדי לחזור למה שכתבת.")

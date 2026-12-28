@@ -224,9 +224,14 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         }
     }
 
+    /// Set while the keyboard mode reads whispers: the recording screen, which
+    /// turns the microphone off as it goes, then leaves it on.
+    var keepsAudio = false
+
     /// Turns the microphone off: it is used only in the aloud mode and the
     /// whisper option.
     func disableAudio() {
+        guard !keepsAudio else { return }
         if mic == .denied { mic = .off }
         queue.async {
             guard let input = self.micInput else { return }
@@ -256,6 +261,8 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
                 self.micInput = input
             }
             self.session.commitConfiguration()
+            // iOS silences the clicks of the keyboard while a microphone is on.
+            try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
             DispatchQueue.main.async { self.mic = ok ? .on : .denied }
         }
     }

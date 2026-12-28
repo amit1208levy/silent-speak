@@ -121,6 +121,15 @@ targets:
     sources:
       - path: Keyboard
       - path: Shared
+      # The words that it offers and corrects by.
+      - path: ../../sentences/he.txt
+        buildPhase: resources
+      - path: ../../sentences/en.txt
+        buildPhase: resources
+      - path: ../../sentences/he_words.txt
+        buildPhase: resources
+      - path: ../../sentences/en_words.txt
+        buildPhase: resources
     dependencies:
       - package: LipKit
         product: LipLink
