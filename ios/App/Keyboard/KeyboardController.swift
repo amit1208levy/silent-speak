@@ -17,7 +17,9 @@ final class KeyboardController: UIInputViewController {
         // The clicks are iOS's own: heard when they are on in its settings.
         let clicks = ClickView(frame: view.bounds, inputViewStyle: .keyboard)
         clicks.allowsSelfSizing = true
-        clicks.translatesAutoresizingMaskIntoConstraints = false
+        // iOS sizes this view by its frame: without that (translatesAutoresizing…
+        // = false) an installed keyboard comes up empty, though not one that
+        // an app shows as its own.
         inputView = clicks
         model.keyboard = self
         model.changed = { [weak self] in self?.show() }
