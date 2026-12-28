@@ -18,6 +18,8 @@ final class KeysModel {
     /// What was read last: the first was typed, and the others are offered
     /// in its place.
     private(set) var read: [String] = []
+    /// The lips button was the last thing pressed: what came of it is said.
+    private(set) var asked = false
     /// What the word being typed may become.
     private(set) var offers = Speller.Offers(typed: nil, correction: nil, others: [])
 
@@ -93,7 +95,8 @@ final class KeysModel {
     private func refresh() {
         let text = before, word = Typist.word(before: text)
         if let from = typist.undoes(before: text) {
-            offers = .init(typed: from, correction: nil, others: [])
+            let last = Typist.last(before: text)
+            offers = .init(typed: from, correction: nil, others: last.map { Array((spellers[letters]?.next(after: $0) ?? []).prefix(2)) } ?? [])
         } else if word.isEmpty {
             offers = .init(typed: nil, correction: nil, others: corrects ? Typist.last(before: text).flatMap { spellers[letters]?.next(after: $0) } ?? [] : [])
         } else {
@@ -148,11 +151,13 @@ final class KeysModel {
     private func forgetReading() {
         read = []
         typed = ""
+        asked = false
     }
 
     func tapLips() {
-        guard fullAccess, linked else { return }
         forgetReading()
+        asked = true
+        guard fullAccess, linked else { return changed() }
         let ask = side.tap(now: Date())
         if ask.what == .start { box = proxy?.documentIdentifier }
         send(ask)
@@ -227,7 +232,7 @@ final class KeysModel {
         if page != letters {
             marked = true
             // After an apostrophe comes a letter.
-            if key == "'" { turn(to: letters) }
+            if key == "'" || key == "׳" { turn(to: letters) }
         }
     }
 
@@ -276,8 +281,8 @@ final class KeysModel {
     // MARK: pages
 
     private func turn(to page: Keys.Page) {
+        if page == letters || self.page == letters { marked = false }
         self.page = page
-        marked = false
         refresh()
     }
 

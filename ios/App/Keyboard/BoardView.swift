@@ -19,7 +19,7 @@ final class BoardView: UIView {
     var low = false { didSet { if low != oldValue { setNeedsLayout() } } }
     private var look = Look(dark: false)
     private var caps: [Cap] = []
-    private var laid: (Keys.Page, CGSize, Bool, Bool)?
+    private var laid: (Keys.Page, Keys.Page, CGSize, Bool, Bool)?
     /// Each finger, with the key under it.
     private var fingers: [(touch: UITouch, cap: Cap, from: Board.Key)] = []
     private let rise = Rise()
@@ -50,10 +50,10 @@ final class BoardView: UIView {
 
     private func lay() {
         guard let model, bounds.width > 0 else { return }
-        if let laid, laid == (model.page, bounds.size, low, model.globe) { return }
-        laid = (model.page, bounds.size, low, model.globe)
+        if let laid, laid == (model.page, model.letters, bounds.size, low, model.globe) { return }
+        laid = (model.page, model.letters, bounds.size, low, model.globe)
         for c in caps { c.removeFromSuperview() }
-        caps = Board.places(model.page, width: bounds.width, low: low, globe: model.globe).map { Cap($0.key, $0.frame) }
+        caps = Board.places(model.page, beside: model.letters, width: bounds.width, low: low, globe: model.globe).map { Cap($0.key, $0.frame) }
         for c in caps { insertSubview(c, belowSubview: rise) }
         // A finger that opened a page is on that page's key now.
         fingers = fingers.compactMap { f in cap(at: f.touch.location(in: self)).map { (f.touch, $0, f.from) } }
@@ -63,7 +63,7 @@ final class BoardView: UIView {
     /// What each key says and its colours.
     private func dress() {
         guard let model else { return }
-        let moving = cursor != nil
+        let moving = cursor != nil, he = model.letters == .hebrew
         for c in caps {
             let pressed = fingers.contains { $0.cap === c }
             var text = "", image: String?, name = ""
@@ -74,14 +74,14 @@ final class BoardView: UIView {
             case .shift:
                 image = model.shift == .locked ? "capslock.fill" : model.shift == .once ? "shift.fill" : "shift"
                 name = "אותיות גדולות"
-            case .delete: (image, name) = (pressed ? "delete.left.fill" : "delete.left", "מחיקה")
+            case .delete: (image, name) = ((he ? "delete.right" : "delete.left") + (pressed ? ".fill" : ""), "מחיקה")
             case .numbers: (text, name) = (model.page != model.letters ? (model.letters == .hebrew ? "אבג" : "ABC") : "123", "מספרים ואותיות")
             case .symbols: (text, name) = (model.page == .numbers ? "#+=" : "123", "עוד סימנים")
             case .language: (text, name) = (model.letters == .hebrew ? "EN" : "עב", "החלפת שפה")
             case .globe: (image, name) = ("globe", "המקלדת הבאה")
-            case .space: name = "רווח"
+            case .space: (text, name) = (he ? "א" : "EN", "רווח")
             case .enter:
-                if let t = model.enterTitle { text = t } else { image = "return" }
+                if let t = model.enterTitle { text = t } else { image = he ? "return.right" : "return" }
                 name = model.enterTitle ?? "שורה חדשה"
             }
             c.dress(text: moving ? "" : text, image: moving ? nil : image, name: name, look: look, pressed: pressed, blue: c.key == .enter && model.enterTitle != nil, dim: c.key == .enter && model.enterWaits)
@@ -252,7 +252,11 @@ private final class Cap: UIView {
         let ink = action && !pressed ? .white : dim ? look.ink.withAlphaComponent(0.35) : look.ink
         if label.text != text { label.text = text }
         label.textColor = ink
-        label.font = isLetter ? .systemFont(ofSize: Board.letterSize(text, low: bounds.height < 38), weight: .regular) : .systemFont(ofSize: 18)
+        // The space bar says in its corner which letters these are.
+        label.textAlignment = key == .space ? .right : .center
+        label.frame = key == .space ? CGRect(x: 6, y: bounds.height - 21, width: bounds.width - 12, height: 18) : bounds.insetBy(dx: 2, dy: 0)
+        if key == .space { label.textColor = look.ink.withAlphaComponent(0.25) }
+        label.font = key == .space ? .systemFont(ofSize: 13) : isLetter ? .systemFont(ofSize: Board.letterSize(text, low: bounds.height < 38), weight: .regular) : .systemFont(ofSize: 18)
         picture.image = image.flatMap { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)) }
         picture.tintColor = ink
         accessibilityLabel = name
@@ -271,7 +275,6 @@ private final class Rise: UIView {
         shape.shadowRadius = 2
         shape.shadowOffset = CGSize(width: 0, height: 1)
         label.textAlignment = .center
-        label.font = .systemFont(ofSize: 36, weight: .regular)
         addSubview(label)
     }
 
@@ -281,7 +284,9 @@ private final class Rise: UIView {
         isHidden = false
         frame = key
         // As wide as the key and half more, within the keyboard.
-        let head = min(max(key.width + 26, 52), key.width * 2), tall: CGFloat = 54, neck: CGFloat = 12, r: CGFloat = 11
+        let head = min(max(key.width + 26, 52), key.width * 2), neck: CGFloat = 12, r: CGFloat = 11
+        // iOS draws nothing of a keyboard over its top edge: the first row's letters rise less.
+        let tall = min(54, key.minY + Board.bar - neck - 1)
         let x = min(max(key.midX - head / 2, 2), width - head - 2) - key.minX
         let top = -neck - tall
         let p = UIBezierPath()
@@ -305,6 +310,7 @@ private final class Rise: UIView {
         shape.fillColor = look.risen.cgColor
         CATransaction.commit()
         label.frame = CGRect(x: x, y: top, width: head, height: tall)
+        label.font = .systemFont(ofSize: tall < 50 ? 30 : 36)
         label.text = text
         label.textColor = look.ink
     }

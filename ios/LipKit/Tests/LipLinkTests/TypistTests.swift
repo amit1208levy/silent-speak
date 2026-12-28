@@ -117,6 +117,16 @@ struct TypistTests {
         #expect(Typist.capital(before: "Hi ", .words) && !Typist.capital(before: "Hi", .words) && Typist.capital(before: "Hi", .all) && !Typist.capital(before: "", .none))
     }
 
+    @Test func theKeysStandWhereApplesDo() {
+        // Measured on an iPhone 18 Pro with iOS 27: the key's left edge and width.
+        let keys = Dictionary(uniqueKeysWithValues: Board.places(.hebrew, width: 402, low: false, globe: false).map { ($0.key, $0.frame) })
+        for (key, x, w) in [(.letter("ק"), 26.33, 33.33), (.letter("פ"), 302.67, 33.67), (.delete, 352, 43.33), (.letter("ש"), 6.67, 33.33),
+                            (.letter("ז"), 26.33, 33.33), (.numbers, 6.67, 43.33), (.space, 105.33, 191.33), (.enter, 302.67, 93)] as [(Board.Key, CGFloat, CGFloat)] {
+            #expect(abs(keys[key]!.minX - x) < 0.6 && abs(keys[key]!.width - w) < 0.6, "\(key) \(keys[key]!)")
+        }
+        #expect(keys[.enter]!.maxY == 8 + 4 * 43 + 3 * 11 && Board.height(width: 402, low: false) == 226)
+    }
+
     @Test func theKeysFillTheKeyboardAndAreEven() {
         for width in [320, 375, 393, 402, 430, 440, 932] as [CGFloat] {
             for low in [false, true] { for globe in [false, true] {
@@ -131,7 +141,7 @@ struct TypistTests {
                         #expect(a.frame.minX >= 0 && a.frame.maxX <= width && a.frame.minY >= 0 && a.frame.maxY <= tall && a.frame.width > 20)
                         for b in keys[(i + 1)...] { #expect(!a.frame.intersects(b.frame), "\(a.key) \(b.key) \(width)") }
                         // Every letter is as large as the others, on all pages; only the row of five marks is wider.
-                        if case let .letter(l) = a.key, ![".", ",", "?", "!", "'"].contains(l) { letters.insert(Int((a.frame.width * 100).rounded())) }
+                        if case let .letter(l) = a.key, ![".", ",", "?", "!", "'", "׳"].contains(l) { letters.insert(Int((a.frame.width * 100).rounded())) }
                     }
                 }
                 #expect(letters.count == 1)

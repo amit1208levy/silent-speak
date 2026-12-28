@@ -26,8 +26,6 @@ final class BarView: UIView {
             w.titleLabel?.lineBreakMode = .byTruncatingTail
             w.titleLabel?.adjustsFontSizeToFitWidth = true
             w.titleLabel?.minimumScaleFactor = 0.7
-            w.layer.cornerRadius = 8
-            w.layer.cornerCurve = .continuous
             w.addAction(UIAction { [weak self] _ in self?.acts[i]?() }, for: .touchUpInside)
             addSubview(w)
         }
@@ -41,16 +39,18 @@ final class BarView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let h = bounds.height
+        // Between the top edge and the keys, which begin a little under this strip.
+        let h = bounds.height + 6
         lips.frame = CGRect(x: bounds.width - Self.button.width - 6, y: (h - Self.button.height) / 2, width: Self.button.width, height: Self.button.height)
         lips.layer.cornerRadius = Self.button.height / 2
         let wide = lips.frame.minX - 8
         message.frame = CGRect(x: 8, y: 2, width: wide - 8, height: h - 4)
         for (i, w) in words.enumerated() {
-            w.frame = CGRect(x: 4 + CGFloat(i) * wide / 3, y: 4, width: wide / 3 - 4, height: h - 8)
+            w.frame = CGRect(x: 4 + CGFloat(i) * wide / 3, y: 6, width: wide / 3 - 4, height: h - 12)
+            w.layer.cornerRadius = (h - 12) / 2
         }
         for (i, l) in lines.enumerated() {
-            l.frame = CGRect(x: 2 + CGFloat(i + 1) * wide / 3 - 0.5, y: h * 0.28, width: 1, height: h * 0.44)
+            l.frame = CGRect(x: 2 + CGFloat(i + 1) * wide / 3 - 0.5, y: h / 2 - 12, width: 1, height: 24)
         }
     }
 
@@ -61,7 +61,7 @@ final class BarView: UIView {
         lips.tintColor = .white
         lips.backgroundColor = color
         lips.accessibilityLabel = says ?? "דבר בלי קול"
-        let says = model.read.isEmpty && model.offers == .init(typed: nil, correction: nil, others: []) || busy ? says : nil
+        let says = busy || model.asked && model.read.isEmpty || model.offers == .init(typed: nil, correction: nil, others: []) && model.read.isEmpty ? says : nil
         message.isHidden = says == nil
         message.setTitle(says, for: .normal)
         message.setTitleColor(look.ink.withAlphaComponent(0.75), for: .normal)
@@ -77,8 +77,8 @@ final class BarView: UIView {
         } else {
             let o = model.offers
             var others = o.others
-            if let t = o.typed { shown[0] = (model.letters == .hebrew ? "״\(t)״" : "“\(t)”", nil, { model.take(t) }) }
-            if let c = o.correction { shown[1] = (c, look.key, { model.take(c) }) }
+            if let t = o.typed { shown[0] = (model.letters == .hebrew ? "\"\(t)\"" : "“\(t)”", nil, { model.take(t) }) }
+            if let c = o.correction { shown[1] = (c, UIColor(white: 1, alpha: dark ? 0.12 : 0.35), { model.take(c) }) }
             for i in [1, 0, 2] where shown[i] == nil && !others.isEmpty {
                 let t = others.removeFirst()
                 shown[i] = (t, nil, { model.take(t) })
@@ -94,8 +94,8 @@ final class BarView: UIView {
             acts[i] = shown[i]?.2
         }
         for (i, l) in lines.enumerated() {
-            l.backgroundColor = look.ink.withAlphaComponent(0.15)
-            l.isHidden = says != nil || shown[i]?.1 != nil || shown[i + 1]?.1 != nil || shown[i] == nil && shown[i + 1] == nil
+            l.backgroundColor = look.ink.withAlphaComponent(0.1)
+            l.isHidden = says != nil || shown[i]?.1 != nil || shown[i + 1]?.1 != nil
         }
     }
 

@@ -37,8 +37,8 @@ public enum Board {
         return top + 4 * s.row + 3 * s.between + bottom
     }
 
-    public static func places(_ page: Keys.Page, width: CGFloat, low: Bool, globe: Bool) -> [Place] {
-        let s = sizes(width: width, low: low), rows = Keys.rows(page)
+    public static func places(_ page: Keys.Page, beside of: Keys.Page = .hebrew, width: CGFloat, low: Bool, globe: Bool) -> [Place] {
+        let s = sizes(width: width, low: low), rows = Keys.rows(page, beside: of)
         var out: [Place] = []
         func add(_ key: Key, _ x: CGFloat, _ w: CGFloat, _ row: Int) {
             out.append(Place(key: key, frame: CGRect(x: x, y: top + CGFloat(row) * (s.row + s.between), width: w, height: s.row)))
@@ -48,12 +48,14 @@ public enum Board {
         }
         func long(_ n: Int, _ w: CGFloat) -> CGFloat { CGFloat(n) * w + CGFloat(n - 1) * s.gap }
         let right = width - s.side, wide = s.key * 1.36
+        // The end of the line is under two letters and a half, and so are the
+        // two keys on the other side together.
+        let enter = 2.5 * (s.key + s.gap) - s.gap, half = (enter - s.gap) / 2
 
         if page == .hebrew {
-            // Delete ends the first row; the others are whole.
-            letters(0, from: s.side, key: s.key)
-            let x = s.side + long(rows[0].count, s.key) + s.gap
-            add(.delete, x, right - x, 0)
+            // The first row begins half a key in, as the third, and delete ends it.
+            letters(0, from: s.side + (s.key + s.gap) / 2, key: s.key)
+            add(.delete, right - half, half, 0)
             letters(1, from: s.side, key: s.key)
             letters(2, from: (width - long(rows[2].count, s.key)) / 2, key: s.key)
         } else {
@@ -70,9 +72,7 @@ public enum Board {
                 letters(2, from: (width - room) / 2, key: w)
             }
         }
-        // The last row: the end of the line is under two letters and a half,
-        // and so are the keys on the other side together.
-        let enter = 2.5 * (s.key + s.gap) - s.gap, small: [Key] = [.numbers, .language] + (globe ? [.globe] : [])
+        let small: [Key] = [.numbers, .language] + (globe ? [.globe] : [])
         let each = (enter - CGFloat(small.count - 1) * s.gap) / CGFloat(small.count)
         var x = s.side
         for k in small {
