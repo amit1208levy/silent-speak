@@ -176,7 +176,8 @@ final class KeysModel {
         guard let link = LinkStore.link, let app = keyboard?.application else { return cannotOpen() }
         send(side.opening(now: Date()))
         app.open(link, options: [:]) { [weak self] opened in
-            MainActor.assumeIsolated { if !opened { self?.cannotOpen() } }
+            // On whatever thread iOS calls back.
+            DispatchQueue.main.async { if !opened { self?.cannotOpen() } }
         }
     }
 
