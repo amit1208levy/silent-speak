@@ -13,6 +13,13 @@ choose, sees what the model read, and marks it right or wrong
 (`judgments.json`). The clip itself is not kept, unless the person then says
 what it was, for the model to learn from.
 
+Who reads there is the person's choice (`Coach.Reader`): the newest model
+trained on the phone, any older version of it that is still kept, a model from
+a computer, or English's ready reader. The menu shows how often each was right
+by the person's marks. Another one chosen right after a clip reads that same
+clip again, from its lips, so that two models can be compared on it. The choice
+is kept; a training that ends goes from an older version to the new one.
+
 Teaching from the Test tab (`App/SilentSpeak/TeachView.swift`): after "wrong",
 the person picks what they said from the known sentences that fit best, or
 types it. The clip becomes a recording like any other, for the next training
@@ -55,8 +62,8 @@ well, enough to find the place in a script, and the person corrects the texts).
 English also has a ready reader: the visual model was trained on English, and
 its own decoder and CTC head (`tools/lip_files.py`; `StockModel` in LipKit
 computes with them and `StockReader` decodes) read English in test mode before
-the person has a model of their own, and next to it once they do. It loads when
-test mode opens, its readings are marked right or wrong like any other's, and it
+the person has a model of their own, and after that whenever it is the one
+chosen. It loads when test mode opens, its readings are marked right or wrong like any other's, and it
 leaves the memory with the lip encoder. Hebrew never loads it. On public-domain
 talks by two people (NASA, 23 clips, 388 words) it gets 20% of the words wrong,
 from the lips alone, and writes what PyTorch does in every clip; they speak

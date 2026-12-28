@@ -151,7 +151,13 @@ final class Coach: ObservableObject {
     /// bank's and the recorded ones: typed in, or said in the test mode and
     /// taught there (teach). The newest first.
     @Published private(set) var phrases: [String] = []
-    @Published private(set) var model: PersonalModel?
+    @Published private(set) var model: PersonalModel? { didSet { listVersions() } }
+    /// An older version of it, while the person has that one read (choose).
+    @Published private var older: PersonalModel?
+    /// The older versions whose model is kept, the newest first.
+    @Published private(set) var olderVersions: [Int] = []
+    /// English: the ready reader reads, not the model trained here.
+    @Published private var readyReads = true
     @Published private(set) var training = false
     @Published private(set) var progress = 0.0
     @Published private(set) var status = ""
@@ -564,17 +570,133 @@ final class Coach: ObservableObject {
         let encoder = try await loadEncoder()
         now("קורא את השפתיים")
         let f = try await alone { try encoder.features(c) }
-        var r = read(f)
-        if hasStock {
-            do {
-                let s = try await stockRead(f)
-                if r == nil { r = Reading(text: "", closest: [], right: nil, personal: false) }
-                r?.stock = s
-            } catch {
-                if r == nil { throw error }                   // else the person's own model did read
-            }
+        return .read(try await reading(of: f), await Coach.tested(c, f))
+    }
+
+    /// The same by what the lip encoder made of them: the ready reader or a
+    /// model trained here, whichever the person chose.
+    private func reading(of f: Features) async throws -> Reading? {
+        if reader == .ready {
+            return Reading(text: "", closest: [], right: nil, stock: try await stockRead(f), personal: false)
         }
-        return .read(r, await Coach.tested(c, f))
+        // Just chosen: its words may still be on their way.
+        if words == nil { await wordsTask?.value }
+        return read(f)
+    }
+
+    /// Reads a clip of the test mode again, by who reads now, to compare them
+    /// on the same clip. By its lips alone, also when it was whispered.
+    func again(_ clip: Tested, done: @escaping @MainActor (Outcome) -> Void) {
+        pending += 1
+        readings += 1
+        let previous = tail
+        tail = Task { @MainActor in
+            await previous?.value
+            do {
+                if self.deep?.chosen == nil, let f = clip.features {
+                    done(.read(try await self.reading(of: f), clip))
+                } else {
+                    let c = try await Task.detached(priority: .userInitiated) { try Mouths.crops(clip.mouth) }.value
+                    if case let .read(r, new) = try await self.outcome(of: c) {
+                        done(.read(r, Tested(mouth: clip.mouth, frames: clip.frames, features: new?.features ?? clip.features, sound: clip.sound)))
+                    }
+                }
+            } catch {
+                done(.failed(nil, error))
+            }
+            self.step = nil
+            self.readings -= 1
+            self.pending -= 1
+        }
+    }
+
+    // MARK: who reads in the test mode
+
+    /// Who reads what is said in the test mode.
+    enum Reader: Hashable {
+        /// A model from the computer (DeepModels), by its id.
+        case computer(String)
+        /// English's ready reader, not trained on the person.
+        case ready
+        /// The model trained here: the newest, or an older version of it.
+        case phone(Int?)
+    }
+
+    var reader: Reader {
+        if let id = deep?.chosen { return .computer(id) }
+        if let older { return .phone(older.version) }
+        return hasStock && (readyReads || model == nil) ? .ready : .phone(nil)
+    }
+
+    /// All there are to choose from.
+    var readers: [Reader] {
+        let computers = deep?.all ?? []
+        return computers.map { .computer($0.id) } + (hasStock ? [.ready] : [])
+            + (model != nil || !computers.isEmpty ? [.phone(nil)] : []) + olderVersions.map { .phone($0) }
+    }
+
+    /// Has one of them read from now on, also after the app is opened again.
+    /// Not while a clip waits to be read.
+    func choose(_ reader: Reader) {
+        guard pending == 0, reader != self.reader else { return }
+        var old: PersonalModel?
+        switch reader {
+        case let .computer(id):
+            deep?.chosen = id
+        case .ready:
+            deep?.chosen = nil
+            readyReads = true
+        case let .phone(version):
+            if let version {
+                old = opened(version)
+                guard old != nil else { return olderVersions.removeAll { $0 == version } }
+            }
+            deep?.chosen = nil
+            readyReads = false
+        }
+        if reader != .ready { unloadStock() }
+        read(with: old)
+        let name: String? = old.map { "phone-\($0.version)" } ?? (readyReads ? nil : "phone")
+        UserDefaults.standard.set(name, forKey: readerKey)
+    }
+
+    private var readerKey: String { "reader.\(language.rawValue)" }
+
+    /// The choice of the last time.
+    private func chooseAgain() {
+        guard let name = UserDefaults.standard.string(forKey: readerKey) else { return }
+        readyReads = false
+        if let version = name.split(separator: "-").last.flatMap({ Int($0) }), olderVersions.contains(version) {
+            older = opened(version)
+        }
+    }
+
+    /// Changes the model trained here that reads, and the words it reads with:
+    /// those of the other's letters do not fit it.
+    private func read(with old: PersonalModel?) {
+        let before = older ?? model
+        older = old
+        guard (older ?? model)?.vocab != before?.vocab else { return refreshWords() }
+        words = nil
+        wordsKey = ""
+        refreshWords()
+    }
+
+    private func opened(_ version: Int) -> PersonalModel? {
+        ((try? vault?.read(Self.versionFile(version))) ?? nil).flatMap(opened)
+    }
+
+    private func opened(_ data: Data) -> PersonalModel? {
+        guard let m = try? PersonalModel.from(data: data, pronouncer: pronouncer) else { return nil }
+        // Saved before the pace was kept with the model.
+        if m.lengthPrior == nil { m.lengthPrior = m.lengthPrior(of: trainEntries.map { ($0.text, $0.frames) }) }
+        return m
+    }
+
+    private func listVersions() {
+        olderVersions = Set(metrics.map(\.version)).filter { v in
+            v != model?.version && vault?.has(Self.versionFile(v)) == true
+        }.sorted(by: >)
     }
 
     /// Reads a whispered clip: the transcriber writes what it heard, and the
@@ -839,7 +961,7 @@ final class Coach: ObservableObject {
     /// sees, and the closest sentences. nil while there is no model, or
     /// while it is training.
     func read(_ features: Features, truth: String? = nil) -> Reading? {
-        guard !training, let model else { return nil }
+        guard !training, let model = older ?? model else { return nil }
         let cands = candidates
         // Not on the GPU when the app is not in front: iOS would end it.
         return onDevice {
@@ -921,7 +1043,7 @@ final class Coach: ObservableObject {
     /// Rebuilds the word model in the background if the model's letters or
     /// the sentences changed; readings use the old one meanwhile.
     func refreshWords() {
-        guard let model, !corpus.isEmpty else { return }
+        guard let model = older ?? model, !corpus.isEmpty else { return }
         let sentences = candidates, vocab = model.vocab, corpus = corpus, pronouncer = model.pronouncer
         let key = "\(vocab.joined())|\(sentences.count)|\(entries.last?.id ?? "")|\(phrases.first ?? "")"
         guard key != wordsKey else { return }
@@ -954,14 +1076,14 @@ final class Coach: ObservableObject {
     @discardableResult
     func judge(right: Bool, whisper: Bool = false) -> Judgment? {
         let j: Judgment
-        if let id = deep?.chosen {
+        switch reader {
+        case let .computer(id):
             j = Judgment(date: Date(), version: 0, right: right, model: id, whisper: whisper ? true : nil)
-        } else if let model {
-            j = Judgment(date: Date(), version: model.version, right: right)
-        } else if hasStock {
+        case .ready:
             j = Judgment(date: Date(), version: 0, right: right, model: Self.stockReader)
-        } else {
-            return nil
+        case .phone:
+            guard let model = older ?? model else { return nil }
+            j = Judgment(date: Date(), version: model.version, right: right)
         }
         judgments.append(j)
         try? saveJudgments()
@@ -985,6 +1107,15 @@ final class Coach: ObservableObject {
     /// whisper's sound too.
     func verdicts(model: String, whisper: Bool = false) -> (right: Int, total: Int) {
         verdicts { $0.model == model && ($0.whisper ?? false) == whisper }
+    }
+
+    /// The same for any of those that can read in the test mode, by the lips.
+    func verdicts(_ reader: Reader) -> (right: Int, total: Int) {
+        switch reader {
+        case let .computer(id): return verdicts(model: id)
+        case .ready: return verdicts(model: Self.stockReader)
+        case let .phone(version): return (version ?? model?.version).map { verdicts(version: $0) } ?? (0, 0)
+        }
     }
 
     private func verdicts(_ of: (Judgment) -> Bool) -> (right: Int, total: Int) {
@@ -1045,6 +1176,9 @@ final class Coach: ObservableObject {
         waiting = []
         unread = []
         model = nil
+        older = nil
+        readyReads = true
+        UserDefaults.standard.removeObject(forKey: readerKey)
         words = nil
         wordsKey = ""
         vault = try? Vault(folder: language == .hebrew ? "vault" : "vault-\(language.rawValue)")
@@ -1259,10 +1393,15 @@ final class Coach: ObservableObject {
                 }
                 self.background = nil
                 if let result {
-                    self.model = result.0
                     self.metrics.append(result.1)
                     try? self.saveMetrics()
                     self.pruneVersions()
+                    self.model = result.0
+                    // The new one reads, not the older version chosen before it.
+                    if self.older != nil {
+                        self.older = nil
+                        UserDefaults.standard.set("phone", forKey: self.readerKey)
+                    }
                     self.refreshWords()
                     self.rescoreAll()
                     self.status = result.1.info.keptPrevious == true
@@ -1381,13 +1520,9 @@ final class Coach: ObservableObject {
         }
         let encoded = Set(vault.names(suffix: ".rec"))
         waiting = entries.filter { !encoded.contains("\($0.id).rec") }
-        if let d = try? vault.read("model.safetensors") {
-            model = try? PersonalModel.from(data: d, pronouncer: pronouncer)
-            // Saved before the pace was kept with the model.
-            if let m = model, m.lengthPrior == nil {
-                m.lengthPrior = m.lengthPrior(of: trainEntries.map { ($0.text, $0.frames) })
-            }
-        }
+        if let d = try? vault.read("model.safetensors") { model = opened(d) }
+        listVersions()
+        chooseAgain()
     }
 
     private func saveIndex() throws { try vault?.write(try JSONEncoder().encode(entries), as: "index.json") }
