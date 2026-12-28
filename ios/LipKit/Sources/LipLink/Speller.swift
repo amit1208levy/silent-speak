@@ -215,6 +215,12 @@ public struct Speller: Sendable {
         /// What the space makes of it.
         public var correction: String?
         public var others: [String]
+
+        public init(typed: String? = nil, correction: String? = nil, others: [String] = []) {
+            self.typed = typed
+            self.correction = correction
+            self.others = others
+        }
     }
 
     public func offers(_ word: String, corrects: Bool = true) -> Offers {
