@@ -27,6 +27,16 @@ public enum FaceRegions {
         return points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) ? points : nil
     }
 
+    /// The same from a finder that gives one point for each eye and one for
+    /// the mouth, and no nose: its base is put where the mean face has it.
+    public static func fourPoints(eyes: [SIMD2<Float>], mouth: SIMD2<Float>) -> FacePoints? {
+        guard eyes.count == 2, eyes[0] != eyes[1] else { return nil }
+        let e = eyes[0].x <= eyes[1].x ? eyes : [eyes[1], eyes[0]], mean = MouthCrop.reference
+        guard let tf = Similarity.fit(from: [mean[0], mean[1], mean[3]], to: [e[0], e[1], mouth]) else { return nil }
+        let points = [e[0], e[1], tf.apply(mean[2]), mouth]
+        return points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) ? points : nil
+    }
+
     /// How many clockwise quarter turns would make the face upright (the
     /// mouth below the eyes): 0 when it already is. The other points assume
     /// an upright face (which eye is which, where the nose's base is), so a

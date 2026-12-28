@@ -228,7 +228,10 @@ two leave each other one small item in a Keychain group that only they are signe
 for (`App/Shared/LinkStore.swift`); what each does with it is in
 `LipKit/Sources/LipLink`, tested without a phone. A text is deleted once typed,
 or after a minute. The camera goes off when the window is closed, when the phone
-is locked, and after 15 minutes without use. The keyboard needs "full access",
+is locked, and after 15 minutes without use. iOS also refuses an app in
+the background some of the ways to find a face: `FaceFinder.swift` tries several,
+and while there is no face the window shows the camera's picture with the way in
+use and what the others said. The keyboard needs "full access",
 without which iOS keeps it from its app, and has no code for the network.
 
 How a recording flows: the camera (30 frames a second, upright, not

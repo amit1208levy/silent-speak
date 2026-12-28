@@ -318,6 +318,19 @@ private final class Counter: @unchecked Sendable {
         #expect(FaceRegions.plausible(turned, lips: lips.map(turn)))
     }
 
+    @Test func aFinderWithNoNose() throws {
+        // A face turned and moved: with the mean face's proportions, the
+        // points come out as they would with a nose; the eyes in any order.
+        let turn = try #require(Similarity.fit(from: [SIMD2(0, 0), SIMD2(1, 0)], to: [SIMD2(40, 70), SIMD2(41.2, 70.3)]))
+        let face = MouthCrop.reference.map(turn.apply)
+        for eyes in [[face[0], face[1]], [face[1], face[0]]] {
+            let p = try #require(FaceRegions.fourPoints(eyes: eyes, mouth: face[3]))
+            #expect(zip(p, face).allSatisfy { abs($0.x - $1.x) < 0.01 && abs($0.y - $1.y) < 0.01 })
+        }
+        #expect(FaceRegions.fourPoints(eyes: [face[0]], mouth: face[3]) == nil)
+        #expect(FaceRegions.fourPoints(eyes: [face[0], face[0]], mouth: face[0]) == nil)
+    }
+
     @Test func turnsFramesUpright() throws {
         // A 3x2 image: 1 2 3 / 4 5 6. Clockwise: 4 1 / 5 2 / 6 3.
         let img = GrayImage(width: 3, height: 2, pixels: [1, 2, 3, 4, 5, 6])

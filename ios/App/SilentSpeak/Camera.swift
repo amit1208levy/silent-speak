@@ -1,9 +1,7 @@
 import AVFoundation
-import CoreML
 import LipKit
 import SwiftUI
 import UIKit
-import Vision
 
 /// The front camera, upright and not mirrored. Every frame is checked for a
 /// face (to show whether the mouth is in view); while recording, the frame
@@ -59,6 +57,8 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         windowStop = longest
         if !showMouth { mouthView = nil }
     }
+    /// Why there may be no face, for the window (FaceFinder).
+    private(set) var noFaceNote = ""
     private var windowStop: (() -> Void)?
     private var forWindow = false
     private var wantPoints = false
@@ -103,6 +103,9 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     private var lastFace = false
     private var capped = false
     private var frameCount = 0
+    private let finder = FaceFinder()
+    /// The points of the last frame that was looked at; nil when left out.
+    private var lastPoints: FacePoints?
     private var finish: ((Clip) -> Void)?
     // An aloud session (on `queue`): where the speech is cut, when it began,
     // and who gets each piece.
@@ -376,19 +379,21 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         // Between recordings the face check only drives the indicator: every
         // third frame is enough and keeps the phone cooler. The mouth view
         // still gets every frame, from the latest points, so that it moves.
-        let detect = isRecording || frameCount % 3 == 0
+        let detect = frameCount % (isRecording ? finder.every : 3) == 0
         let live = showMouth && !showPoints
-        guard detect || (live && !recent.isEmpty) else { return }
+        guard detect || isRecording || (live && !recent.isEmpty) else { return }
         guard let raw = Self.gray(buffer) else { return }
         // The camera may hand frames over on their side; everything after
         // this (the face finder, the crops, the recording) gets them upright.
         let gray = raw.rotated(quarterTurns: turns)
         let t = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
         guard detect else {
-            updateMouthView(gray, detected: false, found: true, face: nil, time: t)
+            if live { updateMouthView(gray, detected: false, found: true, face: nil, time: t) }
+            // Between two looks the face is about where it was.
+            if isRecording { record(gray, face: lastPoints, at: t) }
             return
         }
-        var found = Self.facePoints(gray)
+        var found = finder.find(gray)
         if let f = found {
             let more = FaceRegions.uprightTurns(f.points)
             if more != 0 {
@@ -411,9 +416,9 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
             // Wrong proportions, or a sudden jump in size: left out.
             let plausible = f.shape.map {
                 FaceRegions.mouthWidthsRange.contains($0.mouthWidths) && FaceRegions.dropRange.contains($0.drop)
-            } ?? false
+            } ?? f.rough
             // A crop of the wrong size (the whole face, or part of the lips).
-            let rightSize = f.scale.map { MouthCrop.mouthScaleRange.contains($0) } ?? false
+            let rightSize = f.scale.map { MouthCrop.mouthScaleRange.contains($0) } ?? f.rough
             let check: Check = !plausible ? .shape : !rightSize ? .scale : steady.accept(f.points, at: t) ? .kept : .jump
             if check != .kept { face = nil }
             leftOut.append(check)
@@ -442,7 +447,12 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
                 updateMouthView(gray, detected: true, found: found != nil, face: face, time: t)
             }
         }
-        guard isRecording else { return }
+        lastPoints = face
+        if isRecording { record(gray, face: face, at: t) }
+    }
+
+    /// Keeps a frame of what is being recorded.
+    private func record(_ gray: GrayImage, face: FacePoints?, at t: Double) {
         if cuts != nil {
             talkFrame(gray, face: face, at: t)
             return
@@ -467,7 +477,16 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         if detected {
             guard found else {
                 recent.removeAll()
-                DispatchQueue.main.async { self.mouthView = nil }
+                // The window shows what the camera sees then, as a mirror
+                // does, for the person to find their place in it.
+                let window = mouthLock.withLock { forWindow }
+                let whole = window ? Self.grayCGImage(gray.pixels, width: gray.width, height: gray.height) : nil
+                let image = whole.map { UIImage(cgImage: $0, scale: 1, orientation: .upMirrored) }, note = window ? finder.note : ""
+                DispatchQueue.main.async {
+                    guard self.showMouth || image == nil else { return }
+                    self.noFaceNote = note
+                    self.mouthView = image
+                }
                 return
             }
             if let face { recent.append((time, face)) }
@@ -483,7 +502,7 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     /// (blue), the four points (red: right eye, blue: left eye, green: nose,
     /// purple: mouth) and the square cut out for the model (green when the
     /// frame is kept, red when it is left out).
-    private func updatePointsView(_ gray: GrayImage, found: Found?, kept: Bool) {
+    private func updatePointsView(_ gray: GrayImage, found: FaceFinder.Found?, kept: Bool) {
         guard let frame = Self.grayImage(gray.pixels, width: gray.width, height: gray.height) else { return }
         let size = CGSize(width: gray.width, height: gray.height)
         let format = UIGraphicsImageRendererFormat()
@@ -542,57 +561,6 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         let row = CVPixelBufferGetBytesPerRow(buffer)
         let bytes = UnsafeBufferPointer(start: base.assumingMemoryBound(to: UInt8.self), count: row * h)
         return GrayImage(width: w, height: h, bytes: bytes, bytesPerRow: row, order: .bgra)
-    }
-
-    /// Vision's face regions reduced to the model's four points, in pixels
-    /// with y down. nil when there is no face.
-    /// What the face finder found in one frame.
-    struct Found {
-        let points: FacePoints
-        /// The face's proportions (nil when they cannot be measured).
-        let shape: (mouthWidths: Float, drop: Float)?
-        /// The mouth's width in the crop, as a share of the mean face's.
-        let scale: Float?
-        /// Eye, nose and lip outlines, and the face's box (for the points view).
-        let outlines: [[SIMD2<Float>]]
-        let box: CGRect
-    }
-
-    /// Runs the face finder on the (upright) grey frame itself, so that its
-    /// points are in the same pixels as the crops and the recording.
-    static func facePoints(_ gray: GrayImage) -> Found? {
-        guard let image = grayCGImage(gray.pixels, width: gray.width, height: gray.height) else { return nil }
-        let request = VNDetectFaceLandmarksRequest()
-        if Compute.inBackground { onProcessor(request) }
-        let handler = VNImageRequestHandler(cgImage: image, orientation: .up)
-        guard (try? handler.perform([request])) != nil,
-              let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
-              let lm = face.landmarks,
-              let leftEye = lm.leftEye, let rightEye = lm.rightEye, let nose = lm.nose,
-              let outer = lm.outerLips, let inner = lm.innerLips
-        else { return nil }
-        let w = gray.width, h = gray.height
-        let size = CGSize(width: w, height: h)
-        func px(_ r: VNFaceLandmarkRegion2D) -> [SIMD2<Float>] {
-            // Vision's origin is bottom left.
-            r.pointsInImage(imageSize: size).map { SIMD2(Float($0.x), Float(CGFloat(h) - $0.y)) }
-        }
-        let lips = px(outer) + px(inner)
-        let eyes = [px(leftEye), px(rightEye)]
-        guard let p = FaceRegions.fourPoints(eyes: eyes, nose: px(nose), lips: lips) else { return nil }
-        let b = VNImageRectForNormalizedRect(face.boundingBox, w, h)
-        return Found(points: p, shape: FaceRegions.proportions(p, lips: lips),
-                     scale: MouthCrop.mouthScale(p, lips: lips),
-                     outlines: eyes + [px(nose), lips],
-                     box: CGRect(x: b.minX, y: CGFloat(h) - b.maxY, width: b.width, height: b.height))
-    }
-}
-
-/// iOS may refuse an app in the background any other chip.
-private func onProcessor(_ request: VNRequest) {
-    for (stage, devices) in (try? request.supportedComputeStageDevices) ?? [:] {
-        let processor = devices.first { if case .cpu = $0 { return true } else { return false } }
-        if let processor { request.setComputeDevice(processor, for: stage) }
     }
 }
 

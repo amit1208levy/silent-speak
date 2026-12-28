@@ -144,8 +144,9 @@ final class KeyboardMode: NSObject, ObservableObject {
 
     private func watch(_ camera: Camera) {
         camera.$mouthView.sink { [weak self] image in
-            self?.inline.mouth.image = image
-            self?.floating.mouth.image = image
+            guard let self else { return }
+            for w in [self.inline, self.floating] { w.mouth.image = image }
+            self.noteWhy()
         }.store(in: &watched)
         camera.$faceOK.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.beginIfSeen()
@@ -265,6 +266,13 @@ final class KeyboardMode: NSObject, ObservableObject {
         draw()
     }
 
+    /// What the face finder says, small, while no face is found: a picture of
+    /// the screen then shows what iOS refused.
+    private func noteWhy() {
+        let why = side.phase != .loading && camera?.faceFound == false ? camera?.noFaceNote ?? "" : ""
+        for w in [inline, floating] where w.why.text != why { w.why.text = why }
+    }
+
     private func draw() {
         let (text, color): (String, UIColor) = switch side.phase {
         case .off: ("כבוי", .gray)
@@ -299,9 +307,11 @@ extension KeyboardMode: AVPictureInPictureControllerDelegate {
     }
 }
 
-/// What the window shows: the mouth as the model sees it, and where things are.
+/// What the window shows: the mouth as the model sees it (the whole picture
+/// while no face is found), and where things are.
 final class LipWindow: UIView {
     let mouth = UIImageView()
+    let why = UILabel()
     private let label = UILabel()
 
     override init(frame: CGRect) {
@@ -314,7 +324,14 @@ final class LipWindow: UIView {
         label.font = .boldSystemFont(ofSize: 17)
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.5
+        why.textAlignment = .center
+        why.textColor = .white
+        why.font = .systemFont(ofSize: 9)
+        why.numberOfLines = 2
+        why.adjustsFontSizeToFitWidth = true
+        why.minimumScaleFactor = 0.5
         addSubview(mouth)
+        addSubview(why)
         addSubview(label)
     }
 
@@ -324,6 +341,7 @@ final class LipWindow: UIView {
         super.layoutSubviews()
         let strip = min(34, bounds.height * 0.2)
         mouth.frame = CGRect(x: 4, y: 4, width: max(0, bounds.width - 8), height: max(0, bounds.height - strip - 8))
+        why.frame = CGRect(x: 14, y: bounds.height - strip - 30, width: max(0, bounds.width - 28), height: 24)
         label.frame = CGRect(x: 6, y: bounds.height - strip - 4, width: max(0, bounds.width - 12), height: strip)
     }
 
