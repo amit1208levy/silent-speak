@@ -19,6 +19,8 @@ struct SilentSpeakApp: App {
     init() {
         Diagnostics.setUp()
         Keyboard.watch()
+        // A text that the keyboard had not typed when the app was closed.
+        LinkStore()?.delete(.session)
     }
 
     var body: some Scene {
@@ -34,9 +36,10 @@ struct SilentSpeakApp: App {
             .environment(\.layoutDirection, .rightToLeft)
             .environment(\.locale, Locale(identifier: "he"))
             .onChange(of: phase) { _, p in
-                // The camera is off whenever the app is not in front.
+                // The camera is off whenever the app is not in front, but for
+                // the keyboard mode's window (KeyboardMode).
                 // (Not on "inactive": a banner or Control Center would restart it.)
-                if p == .active { camera.start() } else if p == .background, !camera.recording { camera.stop() }
+                if p == .active { camera.start() } else if p == .background, !camera.recording, !camera.keepsOn { camera.stop() }
                 // Training leaves the GPU as soon as the app is not active:
                 // iOS ends an iPhone app that uses the GPU in the background.
                 coaches.current.moved(active: p == .active, background: p == .background)
@@ -64,7 +67,7 @@ struct SilentSpeakApp: App {
     }
 }
 
-/// The two tabs. The chosen tab is kept in scene storage, which works only
+/// The tabs. The chosen tab is kept in scene storage, which works only
 /// inside a view (in the App itself every change was undone at once, so
 /// the Training tab jumped back to the camera).
 struct Tabs: View {
@@ -78,6 +81,9 @@ struct Tabs: View {
             NavigationStack { TrainView() }
                 .tabItem { Label("אימון", systemImage: "brain") }
                 .tag(1)
+            NavigationStack { KeyboardModeView() }
+                .tabItem { Label("מקלדת", systemImage: "keyboard") }
+                .tag(2)
         }
     }
 }

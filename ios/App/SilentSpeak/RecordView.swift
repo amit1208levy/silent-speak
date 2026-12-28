@@ -69,6 +69,8 @@ struct RecordView: View {
     @State private var verdict: Coach.Judgment?
     /// The clip of that reading, and what was learned from it, if it was.
     @State private var tested: Coach.Tested?
+    /// Who read it.
+    @State private var readBy: Coach.Reader?
     @State private var taught: Coach.Taught?
     @State private var showPhrases = false
     /// The pieces of the aloud session, and whether their texts are being checked.
@@ -229,10 +231,9 @@ struct RecordView: View {
             if m.aloud { voiceOn() } else if (m == .train && whisper) || (m == .test && hears) { camera.enableAudio() } else { camera.disableAudio() }
             if m == .test { useReader(after: freed) } else if m == .train { leaveDeep() }
         }
-        .onChange(of: coach.deep?.chosen) { _, chosen in
-            clearReading()
-            guard mode == .test else { return }
-            if chosen != nil { useReader() } else { Task { try? await coach.loadEncoder() } }
+        .onChange(of: coach.reader) { _, reader in
+            if readBy != reader { clearReading() }
+            if mode == .test { useReader() }
         }
         .onChange(of: scriptText) { _, t in
             script = Script(text: t)
@@ -413,7 +414,7 @@ struct RecordView: View {
             deleteLast
         case .test:
             Text(coach.language == .english
-                 ? "תגיד בלי קול מה שאתה רוצה באנגלית. הקורא המוכן, וגם המודל שלך כשיש, יכתבו מה הם חושבים שאמרת, ואתה תסמן אם צדק או טעה. ההקלטה נשמרת רק אם תלמד ממנה את המודל."
+                 ? "תגיד בלי קול מה שאתה רוצה באנגלית. מי שקורא יכתוב מה הוא חושב שאמרת, ואתה תסמן אם צדק או טעה. ההקלטה נשמרת רק אם תלמד ממנה את המודל."
                  : "תגיד משהו, והמודל יכתוב מה הוא חושב שאמרת. משפטים מהרשימה או מ\"המשפטים שלי\" הוא מזהה הכי טוב. במשפט חופשי יהיו עוד הרבה טעויות. אם הוא טעה, תסמן ותכתוב מה אמרת, והוא ילמד.")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -421,18 +422,7 @@ struct RecordView: View {
             Button("המשפטים שלי (\(coach.phrases.count))") { showPhrases = true }
                 .font(.callout)
                 .disabled(camera.recording)
-            if let deep = coach.deep, !deep.all.isEmpty {
-                HStack {
-                    Text("מי קורא:").foregroundStyle(.secondary)
-                    Picker("מי קורא", selection: Binding(get: { deep.chosen }, set: { deep.chosen = $0 })) {
-                        ForEach(deep.all) { Text($0.name).tag(String?.some($0.id)) }
-                        Text("המודל שאומן בטלפון").tag(String?.none)
-                    }
-                    .labelsHidden()
-                    .disabled(camera.recording || coach.pending > 0)
-                }
-                .font(.callout)
-            }
+            whoReads
             if canHear {
                 Toggle("לחישה: לקרוא גם מהקול", isOn: $testWhisper)
                     .font(.callout)
@@ -444,6 +434,54 @@ struct RecordView: View {
                     transcriberStatus
                 }
             }
+        }
+    }
+
+    /// The choice of who reads, with how often each was right by the person's
+    /// marks. Another one chosen right after a clip reads that clip again.
+    @ViewBuilder private var whoReads: some View {
+        let readers = coach.readers
+        if readers.count > 1 {
+            VStack(spacing: 4) {
+                Menu {
+                    Picker("מי קורא", selection: Binding(get: { coach.reader }, set: { choose($0) })) {
+                        ForEach(readers, id: \.self) { r in
+                            let v = coach.verdicts(r)
+                            Text(name(r) + (v.total > 0 ? " · צדק \(v.right) מתוך \(v.total)" : "")).tag(r)
+                        }
+                    }
+                } label: {
+                    Label("מי קורא: \(name(coach.reader))", systemImage: "chevron.up.chevron.down")
+                }
+                .font(.callout)
+                .disabled(camera.recording || coach.pending > 0 || coach.training)
+                if tested != nil, taught == nil {
+                    Text("אם תבחר מודל אחר, הוא יקרא שוב את אותה הקלטה.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func name(_ reader: Coach.Reader) -> String {
+        switch reader {
+        case let .computer(id): return coach.deep?.all.first { $0.id == id }?.name ?? "מודל מהמחשב"
+        case .ready: return "הקורא המוכן"
+        case let .phone(version):
+            if let version { return "המודל מהטלפון, גרסה \(version)" }
+            return "המודל מהטלפון" + (coach.model.map { ", גרסה \($0.version)" } ?? "")
+        }
+    }
+
+    private func choose(_ reader: Coach.Reader) {
+        let clip = taught == nil ? tested : nil
+        coach.choose(reader)
+        guard let clip, coach.reader == reader else { return }
+        clearReading()
+        coach.again(clip) { outcome in
+            // Not over what was said, or opened, in the meantime.
+            guard mode == .test, coach.reader == reader, tested == nil else { return }
+            show(outcome)
         }
     }
 
@@ -565,7 +603,7 @@ struct RecordView: View {
                 } else if deep.state == .failed {
                     Button("לא הצלחתי לטעון את המודל. לנסות שוב") { useReader() }.font(.footnote)
                 }
-            } else if let m = coach.metrics.last {
+            } else if case let .phone(version) = coach.reader, let m = coach.metrics.last(where: { $0.version == version ?? coach.model?.version }) {
                 let v = coach.verdicts(version: m.version)
                 Text("מודל גרסה \(m.version), אומן על \(m.trainCount) הקלטות"
                      + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : ""))
@@ -573,7 +611,7 @@ struct RecordView: View {
             } else if coach.hasStock {
                 let v = coach.verdicts(model: Coach.stockReader)
                 Text("קורא מוכן, שלא אומן עליך" + (v.total > 0 ? " · לפי הסימון שלך: צדק \(v.right) מתוך \(v.total)" : "")
-                     + ". כדי שיהיה גם מודל אישי, הקלט לפחות \(Coach.minToTrain) משפטים ואמן. יש כרגע \(coach.trainEntries.count).")
+                     + (coach.model != nil ? "" : ". כדי שיהיה גם מודל אישי, הקלט לפחות \(Coach.minToTrain) משפטים ואמן. יש כרגע \(coach.trainEntries.count)."))
                     .font(.footnote).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             } else {
@@ -583,7 +621,7 @@ struct RecordView: View {
                     .multilineTextAlignment(.center)
             }
         }
-        if mode == .test, coach.hasStock {
+        if mode == .test, coach.reader == .ready {
             if coach.stockState == .loading {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -642,16 +680,15 @@ struct RecordView: View {
         Task { try? await transcriber.load() }
     }
 
-    /// What reads in the test mode in memory before the first clip: English's
-    /// ready reader, or the model from the computer if it is the one chosen,
-    /// with the other large models out of it.
+    /// What reads in the test mode (Coach.reader) in memory before the first
+    /// clip, with the other large models out of it.
     private func useReader(after freed: Task<Void, Never>? = nil) {
-        if coach.hasStock, !coach.training {
+        if coach.deep?.chosen == nil, !coach.training {
             let freed = freed ?? transcriber.unload()
             Task {
                 await freed?.value
                 _ = try? await coach.loadEncoder()
-                _ = try? await coach.loadStock()
+                if coach.reader == .ready { _ = try? await coach.loadStock() }
             }
         }
         guard let deep = coach.deep, let id = deep.chosen, !coach.training else { return }
@@ -794,31 +831,36 @@ struct RecordView: View {
     private func keep(_ clip: Camera.Clip, text: String?) {
         let m = mode
         coach.enqueue(clip, text: text, whisper: whispering, ears: m == .test && hears ? transcriber : nil) { outcome in
-            guard m == mode else { return }
-            switch outcome {
-            case let .saved(entry, heard):
-                last = entry
-                if let heard {
-                    message = heardNote(heard)
-                    heardLine = heard.measures.map(Self.heardNumbers) ?? ""
-                } else {
-                    message = "נשמרה (\(coach.trainEntries.count) הקלטות אימון)."
-                }
-            case let .read(r, clip):
-                clearReading()
-                reading = r
-                tested = clip
-                readingFor = nil
-                if r == nil { message = "אין עדיין מודל לקריאה." }
-                if let w = r?.whisper {
-                    message = Self.whisperNote(w)
-                    heardLine = w.sound.measures.map(Self.heardNumbers) ?? ""
-                }
-            case let .failed(t, error):
-                message = Self.failure(error, text: t, reading: t == nil)
-                // The same sentence again (unless another one is being said).
-                if (error as? Coach.Failure) == .leftOut, let t, m == .train, !camera.recording { sentence = t }
+            if m == mode { show(outcome) }
+        }
+    }
+
+    /// What became of a clip.
+    private func show(_ outcome: Coach.Outcome) {
+        switch outcome {
+        case let .saved(entry, heard):
+            last = entry
+            if let heard {
+                message = heardNote(heard)
+                heardLine = heard.measures.map(Self.heardNumbers) ?? ""
+            } else {
+                message = "נשמרה (\(coach.trainEntries.count) הקלטות אימון)."
             }
+        case let .read(r, clip):
+            clearReading()
+            reading = r
+            readBy = coach.reader
+            tested = clip
+            readingFor = nil
+            if r == nil { message = "אין עדיין מודל לקריאה." }
+            if let w = r?.whisper {
+                message = Self.whisperNote(w)
+                heardLine = w.sound.measures.map(Self.heardNumbers) ?? ""
+            }
+        case let .failed(t, error):
+            message = Self.failure(error, text: t, reading: t == nil)
+            // The same sentence again (unless another one is being said).
+            if (error as? Coach.Failure) == .leftOut, let t, mode == .train, !camera.recording { sentence = t }
         }
     }
 }
@@ -1262,10 +1304,8 @@ struct ReadingView: View {
             }
             // English: the ready reader, trained on English talks, not on this person.
             if let stock = reading.stock {
-                Text(reading.personal ? "הקורא המוכן (בלי אימון) כתב:" : "הקורא המוכן כתב:")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Text(stock.isEmpty ? "—" : stock)
-                    .font(reading.personal ? .headline : (big ? .title.bold() : .title3.bold()))
+                Text("הקורא המוכן כתב:").font(.footnote).foregroundStyle(.secondary)
+                Text(stock.isEmpty ? "—" : stock).font(big ? .title.bold() : .title3.bold())
             }
             // Free reading: any sentence of real Hebrew words.
             if let free = reading.free, !free.isEmpty {

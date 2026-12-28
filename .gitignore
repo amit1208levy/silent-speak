@@ -24,6 +24,7 @@ ios/LipKit/Packages/
 ios/LipKit/Package.resolved
 *.xcodeproj/
 ios/App/Info.plist
+ios/App/KeyboardInfo.plist
 ios/App/Whisper/
 ios/App/Lips/
 ios/App/Deep/

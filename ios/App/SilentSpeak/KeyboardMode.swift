@@ -1,0 +1,407 @@
+import AVFoundation
+import AVKit
+import Combine
+import LipLink
+import SwiftUI
+import UIKit
+
+/// The keyboard mode: a small window of the app, as in a video call, stays
+/// over whatever other app is in front, and with it the camera goes on. The
+/// Silent Speak keyboard asks for a clip (LinkStore), the lips are read here,
+/// and the keyboard types the text.
+///
+/// iOS gives neither a keyboard nor the Dynamic Island the camera; an app
+/// keeps it in the background only for such a window (iOS 18). The window
+/// takes no touches, and is opened while the app is in front. Reading then
+/// runs on the processor: no app may use the GPU in the background.
+@MainActor
+final class KeyboardMode: NSObject, ObservableObject {
+    enum Stage: Equatable { case off, starting, on, failed(String) }
+
+    @Published private(set) var stage = Stage.off
+    @Published private(set) var phase = Session.Phase.off
+
+    /// The window's picture on the app's own screen, from which it floats.
+    let inline = LipWindow()
+    private let floating = LipWindow()
+
+    /// The camera is on all this while: it goes off when nobody used it.
+    static let idleMinutes = 15.0
+    /// How long a clip waits for the mouth to be seen well.
+    private static let mouthPatience = 6.0
+
+    private var side = AppSide()
+    private var store: LinkStore?
+    private var bell: Bell?
+    private var pip: AVPictureInPictureController?
+    private var goingBack = false
+    private var coach: Coach?
+    private var camera: Camera?
+    private var watched: Set<AnyCancellable> = []
+    private var clock: Timer?
+    private var used = Date()
+    private var askedAt = Date()
+    private var beganAt: Date?
+    private var cameraLost = false
+
+    var isOn: Bool { stage == .on || stage == .starting }
+
+    // MARK: on and off
+
+    func start(_ coach: Coach, _ camera: Camera, _ transcriber: Transcriber) {
+        guard !isOn else { return }
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return fail("הטלפון הזה לא תומך בחלון צף.") }
+        guard let store = LinkStore() else { return fail("הגרסה הזאת לא נחתמה עם הקשר למקלדת.") }
+        guard !coach.training else { return fail("המודל מתאמן עכשיו. אפשר להפעיל כשהאימון ייגמר.") }
+        stage = .starting
+        self.coach = coach
+        self.camera = camera
+        self.store = store
+        store.delete(.ask)
+        side = AppSide()
+        used = Date()
+        cameraLost = false
+        camera.showInWindow(true) { [weak self] in self?.reachedLongest() }
+        watch(camera)
+        bell = store.listen(to: .ask) { [weak self] in
+            MainActor.assumeIsolated { self?.hear() }
+        }
+        clock = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        tell()
+        Task {
+            guard await camera.keepInBackground(true) else {
+                return end(because: "כדי שהמצלמה תעבוד מעל אפליקציות אחרות צריך iOS 18 או חדש יותר.")
+            }
+            await transcriber.unload()?.value
+            guard stage == .starting else { return }
+            guard await coach.prepareToRead() else { return end(because: "לא הצלחתי לטעון את המודל שקורא.") }
+            guard stage == .starting else { return }
+            await float()
+        }
+    }
+
+    /// Opens the window; from then on the keyboard can ask.
+    private func float() async {
+        let content = AVPictureInPictureVideoCallViewController()
+        content.preferredContentSize = CGSize(width: 240, height: 300)
+        floating.frame = content.view.bounds
+        floating.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        content.view.addSubview(floating)
+        let pip = AVPictureInPictureController(
+            contentSource: .init(activeVideoCallSourceView: inline, contentViewController: content))
+        pip.delegate = self
+        // Also when it was closed here and the person then leaves the app.
+        pip.canStartPictureInPictureAutomaticallyFromInline = true
+        self.pip = pip
+        for _ in 0..<30 where !pip.isPictureInPicturePossible {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard stage == .starting else { return }
+        guard pip.isPictureInPicturePossible else { return end(because: "iOS לא נתן לפתוח חלון צף.") }
+        side.ready()
+        stage = .on
+        tell()
+        pip.startPictureInPicture()
+    }
+
+    func stop() { end(because: nil) }
+
+    private func fail(_ why: String) { stage = .failed(why) }
+
+    private func end(because why: String?) {
+        guard isOn else { return }
+        stage = why.map(Stage.failed) ?? .off
+        if camera?.recording == true { camera?.stopRecording { _ in } }
+        side.off()
+        tell()
+        store?.delete(.ask)
+        bell = nil
+        store = nil
+        clock?.invalidate()
+        clock = nil
+        watched = []
+        let pip = pip
+        self.pip = nil
+        pip?.delegate = nil
+        pip?.canStartPictureInPictureAutomaticallyFromInline = false
+        pip?.stopPictureInPicture()
+        pip?.contentSource = nil
+        if let camera {
+            camera.showInWindow(false)
+            let front = UIApplication.shared.applicationState != .background
+            Task {
+                _ = await camera.keepInBackground(false)
+                if !front { camera.stop() }
+            }
+        }
+        camera = nil
+        // Its place is for whatever the next screen needs.
+        coach?.deep?.unload()
+        coach = nil
+    }
+
+    private func watch(_ camera: Camera) {
+        camera.$mouthView.sink { [weak self] image in
+            self?.inline.mouth.image = image
+            self?.floating.mouth.image = image
+        }.store(in: &watched)
+        camera.$faceOK.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.beginIfSeen()
+            self?.draw()
+        }.store(in: &watched)
+        let center = NotificationCenter.default
+        center.publisher(for: AVCaptureSession.wasInterruptedNotification, object: camera.session)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.lostCamera(true) }.store(in: &watched)
+        center.publisher(for: AVCaptureSession.interruptionEndedNotification, object: camera.session)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.lostCamera(false) }.store(in: &watched)
+        // A locked phone has nobody typing on it.
+        center.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
+            .sink { [weak self] _ in self?.stop() }.store(in: &watched)
+    }
+
+    // MARK: what the keyboard asks
+
+    private func hear() {
+        guard isOn, let ask = store?.read(.ask).flatMap(Link.ask) else { return }
+        let now = Date()
+        guard let act = side.take(ask, now: now) else { return }
+        used = now
+        switch act {
+        case .begin:
+            dropRecording()
+            askedAt = now
+            if cameraLost { side.fail(.noCamera) } else { beginIfSeen() }
+        case .end:
+            finish()
+        case .drop:
+            dropRecording()
+        case .tell:
+            break
+        }
+        tell()
+    }
+
+    private func dropRecording() {
+        beganAt = nil
+        if camera?.recording == true { camera?.stopRecording { _ in } }
+    }
+
+    /// Recording starts once the mouth is seen well, as on the camera screen.
+    private func beginIfSeen() {
+        guard side.phase == .waiting, let camera, camera.faceOK, !camera.recording else { return }
+        camera.startRecording()
+        beganAt = Date()
+        side.began()
+        tell()
+    }
+
+    private func reachedLongest() {
+        guard side.ended() else { return }
+        finish()
+        tell()
+    }
+
+    /// Reads the clip by the lips, with whoever reads in the test mode.
+    private func finish() {
+        guard let camera, let coach, let clip = side.clip else { return }
+        beganAt = nil
+        camera.stopRecording { [weak self] frames in
+            guard let self, self.isOn, self.side.phase == .reading, self.side.clip == clip else { return }
+            coach.enqueue(frames, text: nil) { [weak self] outcome in
+                guard let self, self.isOn, self.side.clip == clip else { return }
+                switch outcome {
+                case let .read(reading, _):
+                    self.side.read(reading?.texts ?? [], clip, now: Date())
+                case let .failed(_, error):
+                    self.side.fail(Self.problem(error))
+                case .saved:
+                    break
+                }
+                self.tell()
+            }
+        }
+    }
+
+    private static func problem(_ error: Error) -> Session.Problem {
+        switch error as? Coach.Failure {
+        case .noFace, .leftOut: .noMouth
+        case .tooShort: .tooShort
+        default: .notRead
+        }
+    }
+
+    private func lostCamera(_ lost: Bool) {
+        cameraLost = lost
+        if lost, side.phase == .waiting || side.phase == .recording {
+            dropRecording()
+            side.fail(.noCamera)
+            tell()
+        }
+        draw()
+    }
+
+    private func tick() {
+        guard isOn else { return }
+        let now = Date()
+        if side.phase == .waiting {
+            beginIfSeen()                                     // the camera may have been letting go of a clip
+            if side.phase == .waiting, now.timeIntervalSince(askedAt) > Self.mouthPatience {
+                side.fail(.noMouth)
+                tell()
+            }
+        }
+        if side.expire(now: now) { tell() }
+        if stage == .on, now.timeIntervalSince(used) > Self.idleMinutes * 60 {
+            end(because: "כיביתי את המצלמה אחרי \(Int(Self.idleMinutes)) דקות בלי שימוש.")
+        }
+    }
+
+    /// Writes where things are for the keyboard, and shows it in the window.
+    private func tell() {
+        phase = side.phase
+        store?.write(Link.data(side.session(now: Date())), as: .session)
+        draw()
+    }
+
+    private func draw() {
+        let (text, color): (String, UIColor) = switch side.phase {
+        case .off: ("כבוי", .gray)
+        case .loading: ("טוען…", .gray)
+        case _ where cameraLost: ("המצלמה נעצרה", .orange)
+        case .recording: ("מדברים עכשיו", .systemRed)
+        case .reading: ("קורא…", .systemBlue)
+        case .waiting, .ready: camera?.faceOK == true ? ("מוכן", .systemGreen) : ("לא רואה את הפה", .orange)
+        }
+        for w in [inline, floating] { w.show(text, color) }
+    }
+}
+
+extension KeyboardMode: AVPictureInPictureControllerDelegate {
+    nonisolated func pictureInPictureController(_ c: AVPictureInPictureController,
+                                                restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
+        MainActor.assumeIsolated { goingBack = true }
+        done(true)
+    }
+
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
+        MainActor.assumeIsolated {
+            // Back in the app, it goes on, and floats again when the app is
+            // left; closed over another app, it is over, and so is the camera.
+            if !goingBack, UIApplication.shared.applicationState == .background { stop() }
+            goingBack = false
+        }
+    }
+
+    nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        MainActor.assumeIsolated { end(because: "iOS לא נתן לפתוח חלון צף.") }
+    }
+}
+
+/// What the window shows: the mouth as the model sees it, and where things are.
+final class LipWindow: UIView {
+    let mouth = UIImageView()
+    private let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        layer.borderWidth = 4
+        mouth.contentMode = .scaleAspectFit
+        label.textAlignment = .center
+        label.textColor = .white
+        label.font = .boldSystemFont(ofSize: 17)
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.5
+        addSubview(mouth)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let strip = min(34, bounds.height * 0.2)
+        mouth.frame = CGRect(x: 4, y: 4, width: max(0, bounds.width - 8), height: max(0, bounds.height - strip - 8))
+        label.frame = CGRect(x: 6, y: bounds.height - strip - 4, width: max(0, bounds.width - 12), height: strip)
+    }
+
+    func show(_ text: String, _ color: UIColor) {
+        label.text = text
+        label.backgroundColor = color.withAlphaComponent(0.35)
+        layer.borderColor = color.cgColor
+    }
+}
+
+/// Puts the window's picture on the app's screen.
+struct LipWindowView: UIViewRepresentable {
+    let window: LipWindow
+    func makeUIView(context: Context) -> LipWindow { window }
+    func updateUIView(_ uiView: LipWindow, context: Context) {}
+}
+
+/// The keyboard's tab: turns the mode on, and says how to add the keyboard.
+struct KeyboardModeView: View {
+    @EnvironmentObject var coach: Coach
+    @EnvironmentObject var camera: Camera
+    @EnvironmentObject var transcriber: Transcriber
+    @StateObject private var mode = KeyboardMode()
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                LipWindowView(window: mode.inline)
+                    .frame(width: 200, height: 250)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .opacity(mode.isOn ? 1 : 0.35)
+                status
+                Button { mode.isOn ? mode.stop() : mode.start(coach, camera, transcriber) } label: {
+                    Text(mode.isOn ? "כבה" : "הפעל מצב מקלדת").font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 52)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(mode.isOn ? Color.red : Color.accentColor)
+                .disabled(!mode.isOn && (camera.state != .running || !coach.canType || coach.pending > 0))
+                help
+            }
+            .padding()
+        }
+        .navigationTitle("מקלדת")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { camera.start() }
+        .onDisappear { mode.stop() }
+    }
+
+    @ViewBuilder private var status: some View {
+        switch mode.stage {
+        case .off:
+            if camera.state == .denied {
+                Text("אין גישה למצלמה. אפשר לתת אותה בהגדרות ← Silent Speak.").foregroundStyle(.orange)
+            } else if !coach.canType {
+                Text("עוד אין מודל שקורא בשפה הזאת.").foregroundStyle(.orange)
+            } else {
+                Text("חלון קטן יישאר מעל כל אפליקציה, והמקלדת תקליד מה שתגיד בלי קול.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+        case .starting:
+            HStack(spacing: 8) { ProgressView(); Text("טוען את המודל…").foregroundStyle(.secondary) }
+        case .on:
+            Text("פועל. עבור לאפליקציה שבה אתה כותב, ובחר במקלדת Silent Speak.")
+                .multilineTextAlignment(.center)
+        case let .failed(why):
+            Text(why).foregroundStyle(.orange).multilineTextAlignment(.center)
+        }
+    }
+
+    private var help: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("פעם אחת, כדי להוסיף את המקלדת:").font(.headline)
+            Text("1. הגדרות ← כללי ← מקלדת ← מקלדות ← הוספת מקלדת חדשה ← Silent Speak.")
+            Text("2. באותו מסך: Silent Speak ← אפשר גישה מלאה. בלי זה iOS לא נותן למקלדת לדבר עם האפליקציה.")
+            Text("המקלדת לא שולחת כלום לאינטרנט ולא שומרת מה שאתה כותב. המצלמה דולקת כל עוד החלון פתוח, ונכבית לבד אחרי \(Int(KeyboardMode.idleMinutes)) דקות בלי שימוש, או כשסוגרים את החלון או נועלים את הטלפון.")
+                .foregroundStyle(.secondary)
+        }
+        .font(.footnote)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

@@ -27,6 +27,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: SilentSpeak
+      - path: Shared
       # The same sentence bank as the web app (sentences/he.txt).
       - path: ../../sentences/he.txt
         buildPhase: resources
@@ -67,8 +68,12 @@ targets:
         optional: true
     dependencies:
       - package: LipKit
+        product: LipKit
+      - package: LipKit
+        product: LipLink
       - package: WhisperKit
         product: WhisperKit
+      - target: SilentSpeakKeyboard
     # Merged with the generated Info.plist: lets a training keep going in the
     # background (BackgroundTraining.swift), one identifier per training; and
     # the files of models from the computer (.lips) open with the app
@@ -90,6 +95,10 @@ targets:
             LSHandlerRank: Owner
             LSItemContentTypes: [app.silentspeak.lips]
         LSSupportsOpeningDocumentsInPlace: false
+        # The keyboard mode (KeyboardMode.swift): iOS lets the camera go on
+        # behind the floating window of an app with calls ("voip").
+        UIBackgroundModes: [voip, audio]
+        LipLinkGroup: ${TEAM_ID}.${BUNDLE_ID}.link
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${BUNDLE_ID}
@@ -103,3 +112,38 @@ targets:
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "בהקלטה בקול הטלפון מתמלל את מה שאמרת כדי ללמד את המודל, והקול לא נשמר. בהקלטה בלחישה הלחישה נשמרת עם ההקלטה, מוצפנת ורק בטלפון, ויוצאת ממנו רק בקובץ שתייצא בעצמך. במבחן בלחישה הטלפון מקשיב כדי לקרוא מה שאמרת, והקול נשמר רק אם תשמור את ההקלטה."
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+  # The keyboard (Keyboard/KeyboardController.swift). Without LipKit: iOS gives
+  # a keyboard little memory, and the app does the reading.
+  SilentSpeakKeyboard:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Keyboard
+      - path: Shared
+    dependencies:
+      - package: LipKit
+        product: LipLink
+    info:
+      path: KeyboardInfo.plist
+      properties:
+        CFBundleDisplayName: "Silent Speak"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # The Keychain group through which it and the app talk (LinkStore),
+        # which both are signed for (scripts/testflight.sh).
+        LipLinkGroup: ${TEAM_ID}.${BUNDLE_ID}.link
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: true
+            PrimaryLanguage: he
+            # iOS keeps a keyboard away from its app without it.
+            RequestsOpenAccess: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${BUNDLE_ID}.keyboard
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
