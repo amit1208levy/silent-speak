@@ -186,6 +186,7 @@ struct RecordView: View {
                 reviewing = false
                 message = "ההקלטות נמחקו."
             })
+            .restsCamera(camera)
         }
         .onAppear {
             if mode.aloud { voiceOn() } else if micWanted { camera.enableAudio() }
@@ -240,20 +241,19 @@ struct RecordView: View {
             // A fix in the text keeps the place (about); a new text starts over.
             scriptPos = min(scriptPos, script.words.count)
         }
-        .sheet(isPresented: $editingScript) { ScriptEditor(text: $scriptText, language: coach.language) }
+        .sheet(isPresented: $editingScript) { ScriptEditor(text: $scriptText, language: coach.language).restsCamera(camera) }
         .sheet(isPresented: $showPhrases) {
             NavigationStack {
                 PhrasesView()
                     .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("סגור") { showPhrases = false } }
+                        ToolbarItem(placement: .confirmationAction) { Button("סגור") { Keyboard.close { showPhrases = false } } }
                     }
             }
+            .restsCamera(camera)
         }
     }
 
     private func clearReading() {
-        // The teach box goes with the reading: not while it is typed into (Keyboard).
-        if tested != nil { Keyboard.close() }
         reading = nil
         verdict = nil
         tested = nil
@@ -1100,10 +1100,10 @@ struct VoiceListSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("מחק הכל", role: .destructive, action: discard)
+                    Button("מחק הכל", role: .destructive) { Keyboard.close(then: discard) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("שמור", action: save)
+                    Button("שמור") { Keyboard.close(then: save) }
                         .bold()
                         .disabled(!talk.canSave)
                 }
@@ -1252,11 +1252,13 @@ struct ScriptEditor: View {
             .navigationTitle("טקסט להקראה")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("ביטול") { Keyboard.close { dismiss() } } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("שמור") {
-                        text = draft
-                        dismiss()
+                        Keyboard.close {
+                            text = draft
+                            dismiss()
+                        }
                     }
                     .bold()
                 }

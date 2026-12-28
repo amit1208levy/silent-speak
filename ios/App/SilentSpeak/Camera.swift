@@ -50,6 +50,14 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         get { mouthLock.withLock { wantPoints && !forWindow } }
         set { mouthLock.withLock { wantPoints = newValue } }
     }
+    /// While the person types over the camera's screen, frames are let go
+    /// unread: each one draws that screen again, also under the keyboard
+    /// (Keyboard). Not while recording, or for the keyboard mode's window.
+    var resting: Bool {
+        get { mouthLock.withLock { rests && !forWindow } }
+        set { mouthLock.withLock { rests = newValue } }
+    }
+    private var rests = false
     /// The keyboard mode's window shows the crop too, whatever the screen
     /// asks for; a recording that reaches its longest is then its own.
     func showInWindow(_ on: Bool, longest: (() -> Void)? = nil) {
@@ -374,7 +382,7 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     // MARK: frames (on `queue`)
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard isRecording || !resting, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         frameCount += 1
         // Between recordings the face check only drives the indicator: every
         // third frame is enough and keeps the phone cooler. The mouth view

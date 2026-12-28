@@ -14,11 +14,9 @@ struct TeachView: View {
     let right: Bool
     @Binding var taught: Coach.Taught?
     @EnvironmentObject var coach: Coach
-    @State private var text = ""
+    @EnvironmentObject var camera: Camera
     @State private var failed = false
-    /// Saving, once the keyboard has gone (Keyboard).
-    @State private var saving = false
-    @FocusState private var typing: Bool
+    @State private var typing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -37,32 +35,17 @@ struct TeachView: View {
                     .font(.callout)
                 if clip.sound != nil { Text(Self.withSound).font(.footnote).foregroundStyle(.secondary) }
             } else {
-                Text(!corrects ? "מה אמרת באמת?" : "מה אמרת באמת? תקן את מה שלא נכון:").font(.headline)
+                Text("מה אמרת באמת?").font(.headline)
                 ForEach(guesses, id: \.self) { guess in
                     Button(guess) { save(guess) }
                         .buttonStyle(.bordered)
-                        .disabled(saving)
                 }
-                TextField("או כתוב כאן מה אמרת", text: $text, axis: .vertical)
-                    .environment(\.layoutDirection, coach.language.isRTL ? .rightToLeft : .leftToRight)
-                    .font(.title3)
-                    .lineLimit(1...4)
-                    .textFieldStyle(.roundedBorder)
-                    // What was said, as typed: not a word that autocorrection
-                    // guessed. It also keeps the keyboard from working on the
-                    // text while it is saved (Keyboard).
-                    .autocorrectionDisabled()
-                    .focused($typing)
-                if !text.isEmpty, let problem = Coach.textProblem(text, language: coach.language) {
-                    Text(problem).font(.footnote).foregroundStyle(.orange)
-                }
-                Button {
-                    save(text)
-                } label: {
-                    Text(reading.personal ? "למד את המודל" : "שמור לאימון").frame(maxWidth: .infinity, minHeight: 36)
+                Button { typing = true } label: {
+                    Label(corrects ? "תקן את מה שלא נכון" : guesses.isEmpty ? "כתוב מה אמרת" : "משהו אחר: כתוב מה אמרת",
+                          systemImage: "keyboard")
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(saving || Coach.textProblem(text, language: coach.language) != nil || unchanged)
                 Text("ההקלטה תישמר לאימון, מוצפנת ורק בטלפון" + (reading.personal ? ", והמודל יזהה את המשפט הזה מעכשיו" : "")
                      + ". בלי זה היא לא נשמרת.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -73,9 +56,19 @@ struct TeachView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-        // The ready reader, and a whisper's sound, get most words right: only
-        // the wrong ones to fix.
-        .onAppear { if !asItIs, corrects, text.isEmpty { text = reading.answer } }
+        // Typed in a screen of its own (Keyboard).
+        .sheet(isPresented: $typing) {
+            TypingSheet(title: "מה אמרת באמת?", button: reading.personal ? "למד" : "שמור",
+                        rightToLeft: coach.language.isRTL,
+                        problem: { Coach.textProblem($0, language: coach.language) },
+                        // Still what was just marked wrong.
+                        refuses: { TextNorm.normalize($0) == TextNorm.normalize(reading.answer) },
+                        save: save,
+                        // The ready reader, and a whisper's sound, get most
+                        // words right: only the wrong ones to fix.
+                        text: corrects ? reading.answer : "")
+                .restsCamera(camera)
+        }
     }
 
     private static let withSound = "גם הקול של הלחישה יישמר איתה, מוצפן ורק בטלפון."
@@ -87,20 +80,13 @@ struct TeachView: View {
     /// What was read is near enough to correct, not to write again.
     private var corrects: Bool { !reading.personal || reading.whisper?.said != nil }
 
-    /// Saved once the keyboard has gone: this box goes then, and iOS's
-    /// keyboard got stuck when both happened at once (Keyboard).
     private func save(_ said: String) {
-        guard !saving else { return }
-        saving = true
-        typing = false
-        Keyboard.close {
-            do {
-                taught = try coach.teach(said, clip)
-                failed = false
-            } catch {
-                failed = true
-            }
-            saving = false
+        guard taught == nil else { return }
+        do {
+            taught = try coach.teach(said, clip)
+            failed = false
+        } catch {
+            failed = true
         }
     }
 
@@ -110,9 +96,6 @@ struct TeachView: View {
         let wrong = TextNorm.normalize(reading.answer)
         return reading.closest.map(\.text).filter { TextNorm.normalize($0) != wrong }
     }
-
-    /// Still what was just marked wrong: not to be saved as what was said.
-    private var unchanged: Bool { TextNorm.normalize(text) == TextNorm.normalize(reading.answer) }
 }
 
 /// The person's own sentences: added in one go, one a line, and deleted.
@@ -129,7 +112,7 @@ struct PhrasesView: View {
                 TextEditor(text: $text)
                     .environment(\.layoutDirection, coach.language.isRTL ? .rightToLeft : .leftToRight)
                     .frame(minHeight: 110)
-                    .autocorrectionDisabled()                 // as in TeachView
+                    .autocorrectionDisabled()                 // as in TypingBox
                     .focused($typing)
                 Button("הוסף") { add() }
                     .disabled(adding || text.allSatisfy(\.isWhitespace))
