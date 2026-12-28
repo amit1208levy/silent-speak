@@ -66,7 +66,7 @@ final class BarView: UIView {
         message.setTitle(says, for: .normal)
         message.setTitleColor(look.ink.withAlphaComponent(0.75), for: .normal)
         message.accessibilityLabel = says
-        message.isUserInteractionEnabled = busy
+        message.isUserInteractionEnabled = busy || canOpen
 
         // As Apple's: the word as typed on one side, what a space makes of it
         // in the middle, on a key of its own, and another on the other side.
@@ -130,13 +130,19 @@ final class BarView: UIView {
         }
     }
 
+    /// The app's window is not there, and the button opens it.
+    private var canOpen: Bool {
+        guard let model, model.fullAccess, model.linked else { return false }
+        return model.side.show == .away
+    }
+
     private var says: String? {
         guard let model else { return nil }
         if !model.fullAccess { return "צריך לאשר ״גישה מלאה״ בהגדרות המקלדת" }
         if !model.linked { return "הגרסה הזאת לא מחוברת לאפליקציה" }
         switch model.side.show {
         case .checking: return nil
-        case .away: return "לקריאת שפתיים: הפעל מצב מקלדת באפליקציה"
+        case .away: return model.shut ? "לא נפתח. פתח בעצמך את Silent Speak ← מקלדת" : "לקריאת שפתיים: הקש כאן לפתיחת החלון"
         case .loading: return "טוען את המודל…"
         case .waiting: return "מחפש את הפה… (הקש לביטול)"
         case .recording: return "מדברים עכשיו. הקש לסיום"

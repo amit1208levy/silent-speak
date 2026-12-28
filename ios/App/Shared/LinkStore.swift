@@ -12,6 +12,12 @@ struct LinkStore {
     /// The Keychain group, written in both Info.plists by project.yml.
     private let group: String
 
+    /// The app's own link, by which the keyboard opens it: it carries nothing,
+    /// and what is asked is in the store.
+    static var link: URL? {
+        (Bundle.main.object(forInfoDictionaryKey: "LipLinkScheme") as? String).flatMap { URL(string: "\($0)://window") }
+    }
+
     /// Nil when this build was not signed for the group.
     init?() {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "LipLinkGroup") as? String, !group.isEmpty else { return nil }

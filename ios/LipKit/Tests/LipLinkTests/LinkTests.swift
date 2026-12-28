@@ -47,6 +47,23 @@ struct LinkTests {
         #expect(p.typed.count == 1)
     }
 
+    /// The app opens its window only for what its keyboard has just left.
+    @Test func theKeyboardOpensTheWindow() {
+        let key = KeySide(), now = Date(timeIntervalSince1970: 1_000_000)
+        let left = Link.data(key.opening(now: now))
+        #expect(Link.opens(left, now: now + 8))
+        #expect(!Link.opens(left, now: now + 60) && !Link.opens(left, now: now - 60))
+        #expect(!Link.opens(nil, now: now) && !Link.opens(Data("{}".utf8), now: now))
+        var other = KeySide()
+        #expect(!Link.opens(Link.data(other.hello(now: now)), now: now))
+        #expect(!Link.opens(Link.data(other.tap(now: now)), now: now))
+        // An app whose mode is on after all only says where it is.
+        var app = AppSide()
+        app.ready()
+        let act = app.take(key.opening(now: now), now: now)
+        #expect(act == .tell && app.phase == .ready)
+    }
+
     @Test func anAppThatIsNotThere() {
         var key = KeySide()
         let now = Date(timeIntervalSince1970: 1_000_000)

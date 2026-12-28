@@ -233,7 +233,9 @@ the background some of the ways to find a face: `FaceFinder.swift` tries several
 and while there is no face the window shows the camera's picture with the way in
 use and what the others said. A camera that iOS stopped, or that
 sends only black, is said there too, and one that stopped is started again. A shortcut
-(`WindowShortcut.swift`) opens the app and that window. With the whisper option
+(`WindowShortcut.swift`) opens the app and that window. So does the keyboard's mouth
+button while there is no window: it opens the app by a link that counts only with what
+the keyboard has just left in their Keychain group, so other apps cannot use it. With the whisper option
 the microphone is on too, and a clip is read from its sound and the lips together,
 as in the test mode; until the transcriber is ready, by the lips alone. The
 keyboard needs "full access", without which iOS keeps it from its app, and has no

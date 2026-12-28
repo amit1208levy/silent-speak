@@ -1,4 +1,5 @@
 import AppIntents
+import LipLink
 import SwiftUI
 
 /// The keyboard mode's window by a shortcut: from the Shortcuts app, and from
@@ -28,7 +29,7 @@ struct SilentSpeakShortcuts: AppShortcutsProvider {
     }
 }
 
-/// What the shortcut asks of the screens: the tabs go to the keyboard's, which
+/// What the shortcut, or the keyboard's button, asks of the screens: the tabs go to the keyboard's, which
 /// opens the window as soon as it can.
 @MainActor
 final class WindowRequest: ObservableObject {
@@ -44,4 +45,13 @@ final class WindowRequest: ObservableObject {
     }
 
     func done() { waiting = false }
+
+    /// The keyboard opened the app. Another app may open the same link, so it
+    /// counts only with what the keyboard has just left in the store, once.
+    func opened(by url: URL) {
+        guard let link = LinkStore.link, url.scheme?.lowercased() == link.scheme?.lowercased(),
+              let store = LinkStore(), Link.opens(store.read(.ask), now: Date()) else { return }
+        store.delete(.ask)
+        Task { await open() }
+    }
 }

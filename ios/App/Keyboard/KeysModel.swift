@@ -20,6 +20,8 @@ final class KeysModel {
     private(set) var read: [String] = []
     /// The lips button was the last thing pressed: what came of it is said.
     private(set) var asked = false
+    /// iOS did not let the keyboard open the app.
+    private(set) var shut = false
     /// What the word being typed may become.
     private(set) var offers = Speller.Offers(typed: nil, correction: nil, others: [])
 
@@ -152,16 +154,34 @@ final class KeysModel {
         read = []
         typed = ""
         asked = false
+        shut = false
     }
 
     func tapLips() {
         forgetReading()
         asked = true
         guard fullAccess, linked else { return changed() }
+        guard side.show != .away else { return openApp() }
         let ask = side.tap(now: Date())
         if ask.what == .start { box = proxy?.documentIdentifier }
         send(ask)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        changed()
+    }
+
+    /// The mode is off: the app comes up for a moment and opens its window.
+    private func openApp() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        changed()
+        guard let link = LinkStore.link, let app = keyboard?.application else { return cannotOpen() }
+        send(side.opening(now: Date()))
+        app.open(link, options: [:]) { [weak self] opened in
+            MainActor.assumeIsolated { if !opened { self?.cannotOpen() } }
+        }
+    }
+
+    private func cannotOpen() {
+        shut = true
         changed()
     }
 
@@ -185,6 +205,8 @@ final class KeysModel {
         side = now
         // The app was closed with a text still there.
         if now.show == .away { store?.delete(.session) }
+        // The button was pressed before it was known that the app is not there.
+        if now.show == .away, was == .waiting, asked { return openApp() }
         changed()
     }
 
@@ -330,4 +352,12 @@ final class KeysModel {
     }
     /// It waits for a text, where the box says so.
     var enterWaits: Bool { proxy?.enablesReturnKeyAutomatically == true && proxy?.hasText == false }
+}
+
+private extension UIResponder {
+    /// The process's application, up the chain: there is no other way to open
+    /// the app from its keyboard, and iOS may one day refuse this one.
+    var application: UIApplication? {
+        sequence(first: self, next: \.next).lazy.compactMap { $0 as? UIApplication }.first
+    }
 }

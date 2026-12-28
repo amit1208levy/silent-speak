@@ -20,6 +20,9 @@ public struct Ask: Codable, Equatable, Sendable {
         case cancel
         /// Its text was typed, and may be deleted.
         case taken
+        /// The person pressed the button with the mode off: open the window.
+        /// The app is opened with it, and looks for this (Link.opens).
+        case open
     }
     public let what: What
     /// The clip it is about; made anew by each start.
@@ -82,6 +85,17 @@ public enum Link {
         return s
     }
 
+    /// How long the app may take to come up after the keyboard opened it.
+    static let opening = 20.0
+
+    /// Whether what the keyboard left is that it has just opened the app for
+    /// the window. Any app can open this one by its link, so a link alone
+    /// turns no camera on.
+    public static func opens(_ data: Data?, now: Date) -> Bool {
+        guard let ask = data.flatMap(ask), ask.what == .open else { return false }
+        return abs(now.timeIntervalSince(ask.at)) < opening
+    }
+
     /// Texts fit to be typed: a line each, no control characters, none twice.
     public static func clean(_ texts: [String]) -> [String] {
         var seen = Set<String>()
@@ -129,7 +143,7 @@ public struct AppSide: Sendable {
         guard abs(now.timeIntervalSince(ask.at)) < Self.fresh, ask != last else { return nil }
         last = ask
         switch ask.what {
-        case .hello:
+        case .hello, .open:
             return .tell
         case .start:
             guard phase != .off, phase != .loading else { return .tell }
@@ -238,6 +252,10 @@ public struct KeySide: Sendable {
             return ask(.cancel, old, now)
         }
     }
+
+    /// The app is about to be opened for its window. It answers nothing until
+    /// the window is up, so nothing is waited for.
+    public func opening(now: Date) -> Ask { Ask(.open, UUID(), at: now) }
 
     /// The text of a clip was typed, or the keyboard went away with one open.
     public mutating func done(_ clip: UUID, typed: Bool, now: Date) -> Ask {
