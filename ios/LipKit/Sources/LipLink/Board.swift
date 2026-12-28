@@ -1,3 +1,6 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 /// Where each key is, as on the iPhone's own keyboard (measured on iOS 27, on
