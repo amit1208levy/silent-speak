@@ -231,7 +231,8 @@ or after a minute. The camera goes off when the window is closed, when the phone
 is locked, and after 15 minutes without use. iOS also refuses an app in
 the background some of the ways to find a face: `FaceFinder.swift` tries several,
 and while there is no face the window shows the camera's picture with the way in
-use and what the others said. The keyboard needs "full access",
+use and what the others said. A camera that iOS stopped, or that
+sends only black, is said there too, and one that stopped is started again. The keyboard needs "full access",
 without which iOS keeps it from its app, and has no code for the network.
 
 How a recording flows: the camera (30 frames a second, upright, not

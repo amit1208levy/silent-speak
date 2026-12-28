@@ -42,7 +42,15 @@ final class KeyboardMode: NSObject, ObservableObject {
     private var used = Date()
     private var askedAt = Date()
     private var beganAt: Date?
-    private var cameraLost = false
+    /// No picture comes from the camera: iOS says that it took it, or no frame
+    /// has come for a while.
+    private var cameraLost: Bool { interrupted || silent }
+    private var interrupted = false
+    private var silent = false
+    /// What iOS said of it, for the window: the reason's or the error's number.
+    private var cameraNote = ""
+    private var revivedAt = Date.distantPast
+    private static let longestSilence = 1.5
 
     var isOn: Bool { stage == .on || stage == .starting }
 
@@ -60,7 +68,9 @@ final class KeyboardMode: NSObject, ObservableObject {
         store.delete(.ask)
         side = AppSide()
         used = Date()
-        cameraLost = false
+        interrupted = false
+        silent = false
+        cameraNote = ""
         camera.showInWindow(true) { [weak self] in self?.reachedLongest() }
         watch(camera)
         bell = store.listen(to: .ask) { [weak self] in
@@ -147,6 +157,7 @@ final class KeyboardMode: NSObject, ObservableObject {
             guard let self else { return }
             for w in [self.inline, self.floating] { w.mouth.image = image }
             self.noteWhy()
+            self.draw()
         }.store(in: &watched)
         camera.$faceOK.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.beginIfSeen()
@@ -154,9 +165,21 @@ final class KeyboardMode: NSObject, ObservableObject {
         }.store(in: &watched)
         let center = NotificationCenter.default
         center.publisher(for: AVCaptureSession.wasInterruptedNotification, object: camera.session)
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.lostCamera(true) }.store(in: &watched)
+            .receive(on: DispatchQueue.main).sink { [weak self] n in
+                self?.cameraNote = "camera \((n.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue ?? 0)"
+                self?.interrupted = true
+                self?.lostCamera()
+            }.store(in: &watched)
         center.publisher(for: AVCaptureSession.interruptionEndedNotification, object: camera.session)
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.lostCamera(false) }.store(in: &watched)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                self?.interrupted = false
+                self?.lostCamera()
+            }.store(in: &watched)
+        // It stops then without an interruption, and is started again (tick).
+        center.publisher(for: AVCaptureSession.runtimeErrorNotification, object: camera.session)
+            .receive(on: DispatchQueue.main).sink { [weak self] n in
+                self?.cameraNote = "camera error \((n.userInfo?[AVCaptureSessionErrorKey] as? NSError)?.code ?? 0)"
+            }.store(in: &watched)
         // A locked phone has nobody typing on it.
         center.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
             .sink { [weak self] _ in self?.stop() }.store(in: &watched)
@@ -233,19 +256,33 @@ final class KeyboardMode: NSObject, ObservableObject {
         }
     }
 
-    private func lostCamera(_ lost: Bool) {
-        cameraLost = lost
-        if lost, side.phase == .waiting || side.phase == .recording {
+    private func lostCamera() {
+        if cameraLost, side.phase == .waiting || side.phase == .recording {
             dropRecording()
             side.fail(.noCamera)
             tell()
         }
+        noteWhy()
         draw()
+    }
+
+    /// Whether frames come: iOS can stop them without a word.
+    private func listenToCamera(_ now: Date) {
+        guard stage == .on, let camera else { return }
+        let quiet = camera.silence > Self.longestSilence
+        if quiet, !interrupted, now.timeIntervalSince(revivedAt) > 3 {
+            revivedAt = now
+            camera.revive()
+        }
+        guard quiet != silent else { return }
+        silent = quiet
+        lostCamera()
     }
 
     private func tick() {
         guard isOn else { return }
         let now = Date()
+        listenToCamera(now)
         if side.phase == .waiting {
             beginIfSeen()                                     // the camera may have been letting go of a clip
             if side.phase == .waiting, now.timeIntervalSince(askedAt) > Self.mouthPatience {
@@ -269,17 +306,20 @@ final class KeyboardMode: NSObject, ObservableObject {
     /// What the face finder says, small, while no face is found: a picture of
     /// the screen then shows what iOS refused.
     private func noteWhy() {
-        let why = side.phase != .loading && camera?.faceFound == false ? camera?.noFaceNote ?? "" : ""
+        let why = side.phase == .loading ? "" : cameraLost ? (cameraNote.isEmpty ? "camera: no frames" : cameraNote)
+            : camera?.faceFound == false ? camera?.noFaceNote ?? "" : ""
         for w in [inline, floating] where w.why.text != why { w.why.text = why }
     }
 
     private func draw() {
+        // (The order counts: the first that fits.)
         let (text, color): (String, UIColor) = switch side.phase {
         case .off: ("כבוי", .gray)
         case .loading: ("טוען…", .gray)
         case _ where cameraLost: ("המצלמה נעצרה", .orange)
         case .recording: ("מדברים עכשיו", .systemRed)
         case .reading: ("קורא…", .systemBlue)
+        case _ where camera?.faceFound == false && camera?.black == true: ("המצלמה מחזירה תמונה שחורה", .orange)
         case .waiting, .ready: camera?.faceOK == true ? ("מוכן", .systemGreen) : ("לא רואה את הפה", .orange)
         }
         for w in [inline, floating] { w.show(text, color) }
@@ -346,6 +386,7 @@ final class LipWindow: UIView {
     }
 
     func show(_ text: String, _ color: UIColor) {
+        guard label.text != text else { return }
         label.text = text
         label.backgroundColor = color.withAlphaComponent(0.35)
         layer.borderColor = color.cgColor

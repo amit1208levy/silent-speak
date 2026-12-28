@@ -67,6 +67,17 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     }
     /// Why there may be no face, for the window (FaceFinder).
     private(set) var noFaceNote = ""
+    /// The frames that come are black: iOS has the camera on, and shows it nothing.
+    private(set) var black = false
+    private var frameAt = ProcessInfo.processInfo.systemUptime
+    /// How long no frame has come (s).
+    var silence: Double { ProcessInfo.processInfo.systemUptime - mouthLock.withLock { frameAt } }
+
+    /// Starts the camera again if it stopped by itself.
+    func revive() {
+        guard state == .running else { return }
+        queue.async { if !self.session.isRunning { self.session.startRunning() } }
+    }
     private var windowStop: (() -> Void)?
     private var forWindow = false
     private var wantPoints = false
@@ -382,6 +393,7 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     // MARK: frames (on `queue`)
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        mouthLock.withLock { frameAt = ProcessInfo.processInfo.systemUptime }
         guard isRecording || !resting, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         frameCount += 1
         // Between recordings the face check only drives the indicator: every
@@ -490,9 +502,13 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
                 let window = mouthLock.withLock { forWindow }
                 let whole = window ? Self.grayCGImage(gray.pixels, width: gray.width, height: gray.height) : nil
                 let image = whole.map { UIImage(cgImage: $0, scale: 1, orientation: .upMirrored) }, note = window ? finder.note : ""
+                // Hardly any light in it, looking at one pixel in 101.
+                let some = stride(from: 0, to: gray.pixels.count, by: 101).map { Int(gray.pixels[$0]) }
+                let dark = window && some.reduce(0, +) < 4 * some.count
                 DispatchQueue.main.async {
                     guard self.showMouth || image == nil else { return }
                     self.noFaceNote = note
+                    self.black = dark
                     self.mouthView = image
                 }
                 return
