@@ -42,6 +42,12 @@ final class KeysModel {
 
     private var proxy: UITextDocumentProxy? { keyboard?.textDocumentProxy }
     private var before: String? { proxy?.documentContextBeforeInput }
+    /// The text box written in. iOS promises one always, but has none for a
+    /// moment as the keyboard comes back from another app, and asking for it
+    /// plainly then ends the keyboard.
+    private var boxNow: UUID? {
+        proxy?.perform(#selector(getter: UITextDocumentProxy.documentIdentifier))?.takeUnretainedValue() as? UUID
+    }
 
     // MARK: words
 
@@ -163,7 +169,7 @@ final class KeysModel {
         guard fullAccess, linked else { return changed() }
         guard side.show != .away else { return openApp() }
         let ask = side.tap(now: Date())
-        if ask.what == .start { box = proxy?.documentIdentifier }
+        if ask.what == .start { box = boxNow }
         send(ask)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         changed()
@@ -195,7 +201,7 @@ final class KeysModel {
         send(side.done(clip, typed: true, now: Date()))
         // Another box than the one it was said for: offered, not typed.
         read = texts
-        if let first = texts.first, box == proxy?.documentIdentifier { type(first) }
+        if let first = texts.first, let box, box == boxNow { type(first) }
     }
 
     private func tick() {
@@ -283,7 +289,7 @@ final class KeysModel {
     /// apps say it late.
     func textChanged() {
         if !typed.isEmpty, proxy?.hasText == false { forgetReading() }
-        if let id = proxy?.documentIdentifier, id != current {
+        if let id = boxNow, id != current {
             current = id
             typist.forget()
             shift = .off
