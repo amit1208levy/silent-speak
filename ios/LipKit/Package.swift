@@ -9,6 +9,9 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
         .library(name: "LipKit", targets: ["LipKit"]),
+        // What the keyboard and the app tell each other; without MLX, for
+        // which a keyboard has no memory.
+        .library(name: "LipLink", targets: ["LipLink"]),
         .executable(name: "lipbench", targets: ["lipbench"]),
     ],
     dependencies: [
@@ -24,6 +27,8 @@ let package = Package(
                 .product(name: "MLXRandom", package: "mlx-swift"),
             ]
         ),
+        .target(name: "LipLink"),
+        .testTarget(name: "LipLinkTests", dependencies: ["LipLink"]),
         .executableTarget(name: "lipbench", dependencies: ["LipKit"]),
         .testTarget(name: "LipKitTests", dependencies: ["LipKit"], resources: [.copy("Fixtures")]),
     ]

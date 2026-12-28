@@ -48,18 +48,56 @@ xcodebuild archive -project ios/App/SilentSpeak.xcodeproj -scheme SilentSpeak \
   -archivePath "$work/SilentSpeak.xcarchive" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
+# What the app and its keyboard are allowed is read by the export from the
+# archive's signatures, so each gets one that is nobody's ("-") with that in it:
+# a Keychain group for the two alone (LinkStore.swift). The app's own group
+# stays first: it is where new items go, and the key of the recordings
+# (Vault.swift) is not the keyboard's to read.
+app="$work/SilentSpeak.xcarchive/Products/Applications/SilentSpeak.app"
+link="$TEAM_ID.$BUNDLE_ID.link"
+sign() {                                                      # sign PATH BUNDLE_ID
+  local ent="$work/entitlements.plist"
+  rm -f "$ent"
+  /usr/libexec/PlistBuddy -c "Add :application-identifier string $TEAM_ID.$2" \
+    -c "Add :com.apple.developer.team-identifier string $TEAM_ID" \
+    -c "Add :keychain-access-groups array" \
+    -c "Add :keychain-access-groups:0 string $TEAM_ID.$2" \
+    -c "Add :keychain-access-groups:1 string $link" "$ent" > /dev/null
+  codesign --force --sign - --entitlements "$ent" --generate-entitlement-der "$1"
+}
+sign "$app/PlugIns/SilentSpeakKeyboard.appex" "$BUNDLE_ID.keyboard"
+sign "$app" "$BUNDLE_ID"
+
 cat > "$work/export.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>method</key><string>app-store-connect</string>
-  <key>destination</key><string>upload</string>
+  <key>destination</key><string>DESTINATION</string>
   <key>teamID</key><string>$TEAM_ID</string>
   <key>signingStyle</key><string>automatic</string>
   <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 PLIST
 
-xcodebuild -exportArchive -archivePath "$work/SilentSpeak.xcarchive" \
-  -exportOptionsPlist "$work/export.plist" -exportPath "$work/export" "${auth[@]}"
+export_to() {                                                 # export_to export|upload
+  sed "s/DESTINATION/$1/" "$work/export.plist" > "$work/$1.plist"
+  xcodebuild -exportArchive -archivePath "$work/SilentSpeak.xcarchive" \
+    -exportOptionsPlist "$work/$1.plist" -exportPath "$work/$1" "${auth[@]}"
+}
+
+# First to a file, to see that both really came out signed for the group: a
+# keyboard that cannot reach the app is not worth sending.
+export_to export
+rm -rf "$work/signed"
+unzip -q "$work"/export/*.ipa -d "$work/signed"
+signed="$work/signed/Payload/SilentSpeak.app"
+for bundle in "$signed" "$signed/PlugIns/SilentSpeakKeyboard.appex"; do
+  if ! codesign -d --entitlements - --xml "$bundle" 2>/dev/null | grep -qF "<string>$link</string>"; then
+    echo "::error::$(basename "$bundle") was not signed for the keyboard's link; nothing was uploaded." >&2
+    exit 1
+  fi
+done
+
+export_to upload
 echo "Uploaded build $BUILD_NUMBER. It shows in TestFlight after Apple finishes processing it."

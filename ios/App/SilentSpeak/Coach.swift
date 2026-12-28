@@ -91,6 +91,8 @@ final class Coach: ObservableObject {
             if let free, !free.isEmpty { return free }
             return known ?? stock ?? ""
         }
+        /// All of it, the likeliest first, for the keyboard to type and offer.
+        var texts: [String] { [answer, free ?? "", stock ?? ""] + closest.map(\.text) }
     }
 
     /// What the sound of a clip of the test mode gave, beside the lips.
@@ -669,6 +671,22 @@ final class Coach: ObservableObject {
         if let version = name.split(separator: "-").last.flatMap({ Int($0) }), olderVersions.contains(version) {
             older = opened(version)
         }
+    }
+
+    /// There is something that reads what is said in this language.
+    var canType: Bool { deep?.chosen != nil || (Encoder.isBundled && (model != nil || hasStock)) }
+
+    /// Whoever reads now in memory, for clips that are read by the lips alone.
+    func prepareToRead() async -> Bool {
+        guard !training else { return false }
+        if let deep, let id = deep.chosen {
+            unloadEncoder()
+            return (try? await deep.load(id)) != nil
+        }
+        guard (try? await loadEncoder()) != nil else { return false }
+        if reader == .ready { return (try? await loadStock()) != nil }
+        if words == nil { await wordsTask?.value }
+        return model != nil
     }
 
     /// Changes the model trained here that reads, and the words it reads with:

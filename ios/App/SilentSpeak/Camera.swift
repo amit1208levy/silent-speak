@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreML
 import LipKit
 import SwiftUI
 import UIKit
@@ -41,16 +42,25 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     @Published private(set) var mouthView: UIImage?
     /// Set by the screen; read on the frame queue.
     var showMouth: Bool {
-        get { mouthLock.withLock { wantMouth } }
-        set { mouthLock.withLock { wantMouth = newValue }; if !newValue { mouthView = nil } }
+        get { mouthLock.withLock { wantMouth || forWindow } }
+        set { mouthLock.withLock { wantMouth = newValue }; if !showMouth { mouthView = nil } }
     }
     /// Instead of the crop, the whole frame with what the face finder found
     /// drawn on it (the four points, the outlines, and the square that is
     /// cut out), to see why a crop is wrong. Set by the screen.
     var showPoints: Bool {
-        get { mouthLock.withLock { wantPoints } }
+        get { mouthLock.withLock { wantPoints && !forWindow } }
         set { mouthLock.withLock { wantPoints = newValue } }
     }
+    /// The keyboard mode's window shows the crop too, whatever the screen
+    /// asks for; a recording that reaches its longest is then its own.
+    func showInWindow(_ on: Bool, longest: (() -> Void)? = nil) {
+        mouthLock.withLock { forWindow = on }
+        windowStop = longest
+        if !showMouth { mouthView = nil }
+    }
+    private var windowStop: (() -> Void)?
+    private var forWindow = false
     private var wantPoints = false
     private let mouthLock = NSLock()
     private var wantMouth = false
@@ -114,6 +124,30 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     func stop() {
         queue.async { self.session.stopRunning() }
         state = .idle
+    }
+
+    /// The camera goes on while another app is in front (the keyboard mode).
+    @Published private(set) var keepsOn = false
+
+    /// Asks iOS for that, or gives it up. False when this phone does not allow it.
+    @MainActor func keepInBackground(_ on: Bool) async -> Bool {
+        let ok: Bool = await withCheckedContinuation { done in
+            queue.async {
+                let allowed = on && self.session.isMultitaskingCameraAccessSupported
+                if self.session.isMultitaskingCameraAccessEnabled != allowed {
+                    // It counts from the session's next start.
+                    let running = self.session.isRunning
+                    if running { self.session.stopRunning() }
+                    self.session.beginConfiguration()
+                    self.session.isMultitaskingCameraAccessEnabled = allowed
+                    self.session.commitConfiguration()
+                    if running { self.session.startRunning() }
+                }
+                done.resume(returning: allowed)
+            }
+        }
+        keepsOn = ok
+        return ok
     }
 
     private func configure() {
@@ -251,7 +285,7 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         if t - talkStart > Self.maxTalkSeconds {
             if !capped {
                 capped = true
-                DispatchQueue.main.async { self.autoStop?() }
+                DispatchQueue.main.async { (self.windowStop ?? self.autoStop)?() }
             }
             return
         }
@@ -416,7 +450,7 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
         if let first = times.first, t - first > Self.maxSeconds {
             if !capped {
                 capped = true
-                DispatchQueue.main.async { self.autoStop?() }
+                DispatchQueue.main.async { (self.windowStop ?? self.autoStop)?() }
             }
             return
         }
@@ -529,6 +563,7 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
     static func facePoints(_ gray: GrayImage) -> Found? {
         guard let image = grayCGImage(gray.pixels, width: gray.width, height: gray.height) else { return nil }
         let request = VNDetectFaceLandmarksRequest()
+        if Compute.inBackground { onProcessor(request) }
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up)
         guard (try? handler.perform([request])) != nil,
               let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
@@ -550,6 +585,14 @@ final class Camera: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBu
                      scale: MouthCrop.mouthScale(p, lips: lips),
                      outlines: eyes + [px(nose), lips],
                      box: CGRect(x: b.minX, y: CGFloat(h) - b.maxY, width: b.width, height: b.height))
+    }
+}
+
+/// iOS may refuse an app in the background any other chip.
+private func onProcessor(_ request: VNRequest) {
+    for (stage, devices) in (try? request.supportedComputeStageDevices) ?? [:] {
+        let processor = devices.first { if case .cpu = $0 { return true } else { return false } }
+        if let processor { request.setComputeDevice(processor, for: stage) }
     }
 }
 

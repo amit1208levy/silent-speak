@@ -216,6 +216,21 @@ version's model is kept (the last 20, about 9 MB each) and all of them are
 scored again on the same, current test recordings whenever those change, so
 the versions are compared fairly.
 
+The keyboard (a first try, iOS 18 or later): iOS gives neither a keyboard nor
+the Dynamic Island the camera, but an app keeps it while a small floating window
+of a video call is open. So the Keyboard tab opens such a window
+(`App/SilentSpeak/KeyboardMode.swift`), which shows the mouth and what is being
+done, and stays over the app that is written in. The button of the Silent Speak
+keyboard (`App/Keyboard/`) starts and stops a clip; the app reads it by the lips,
+with whoever reads in test mode, on the processor (an app in the background may
+not use the GPU), and the keyboard types it and offers the next likeliest. The
+two leave each other one small item in a Keychain group that only they are signed
+for (`App/Shared/LinkStore.swift`); what each does with it is in
+`LipKit/Sources/LipLink`, tested without a phone. A text is deleted once typed,
+or after a minute. The camera goes off when the window is closed, when the phone
+is locked, and after 15 minutes without use. The keyboard needs "full access",
+without which iOS keeps it from its app, and has no code for the network.
+
 How a recording flows: the camera (30 frames a second, upright, not
 mirrored) gives grey frames and Vision's face regions, reduced to four points
 (`FaceRegions`); the clip is brought to 25 frames a second (`Resample`),
@@ -232,7 +247,7 @@ leaves the phone (`App/SilentSpeak/Vault.swift`).
 | `LipKit/tools/make_fixtures.py`, `make_english_fixture.py` | Write the PyTorch reference outputs the tests compare with. |
 | `LipKit/Sources/lipbench` | Learning curve on saved features, to compare with `grid_curve` numbers in Python. |
 | `App/` | The SwiftUI app. `project.yml` generates the Xcode project (XcodeGen). |
-| `scripts/testflight.sh` | Signs the app and uploads it to TestFlight (run by CI). |
+| `scripts/testflight.sh` | Signs the app and its keyboard, checks that both may use their Keychain group, and uploads them to TestFlight (run by CI). |
 | `tools/quantize_whisper.py`, `tools/requirements-whisper.txt` | The Hebrew transcriber: converted by CI on macOS (whisperkittools, pinned), its weights stored in 8 bits, about 0.8 GB in the app. |
 | `tools/make_lexicon.py` | Writes `sentences/he_words.txt`, the dictionary of free reading (pinned source, checked by SHA-256). |
 | `../silentspeak/phone.py`, `tools/requirements-deep.txt` | What models from a computer need, made by CI for the app: ViSpeR's encoder ([CC BY-NC 2.0](https://creativecommons.org/licenses/by-nc/2.0/), so an app with it is for non-commercial use) and a word model of OpenSubtitles 2018, both checked by SHA-256. |
