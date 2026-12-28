@@ -256,7 +256,7 @@ private final class Cap: UIView {
         label.textAlignment = key == .space ? .right : .center
         label.frame = key == .space ? CGRect(x: 6, y: bounds.height - 21, width: bounds.width - 12, height: 18) : bounds.insetBy(dx: 2, dy: 0)
         if key == .space { label.textColor = look.ink.withAlphaComponent(0.25) }
-        label.font = key == .space ? .systemFont(ofSize: 13) : isLetter ? .systemFont(ofSize: Board.letterSize(text, low: bounds.height < 38), weight: .regular) : .systemFont(ofSize: 18)
+        label.font = key == .space ? .systemFont(ofSize: 13) : isLetter ? .systemFont(ofSize: Board.letterSize(text, low: bounds.height < 38), weight: .regular) : .systemFont(ofSize: text == "#+=" || text == "אבג" ? 14 : 18)
         picture.image = image.flatMap { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)) }
         picture.tintColor = ink
         accessibilityLabel = name
