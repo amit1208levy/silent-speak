@@ -95,7 +95,9 @@ final class KeyboardMode: NSObject, ObservableObject {
     /// Opens the window; from then on the keyboard can ask.
     private func float() async {
         let content = AVPictureInPictureVideoCallViewController()
-        content.preferredContentSize = CGSize(width: 240, height: 300)
+        // A low strip. iOS decides how large the window is: 240 by 300 came
+        // out two thirds of the screen wide, and larger than asked for.
+        content.preferredContentSize = CGSize(width: 240, height: 56)
         floating.frame = content.view.bounds
         floating.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         content.view.addSubview(floating)
@@ -118,10 +120,21 @@ final class KeyboardMode: NSObject, ObservableObject {
 
     func stop() { end(because: nil) }
 
-    private func fail(_ why: String) { stage = .failed(why) }
+    /// Opens the window again where the mode is on and it was closed.
+    func show() {
+        guard stage == .on else { return }                    // on its way up
+        used = Date()
+        if let pip, !pip.isPictureInPictureActive { pip.startPictureInPicture() } else { WindowRequest.shared.done() }
+    }
+
+    private func fail(_ why: String) {
+        stage = .failed(why)
+        WindowRequest.shared.done()
+    }
 
     private func end(because why: String?) {
         guard isOn else { return }
+        WindowRequest.shared.done()
         stage = why.map(Stage.failed) ?? .off
         if camera?.recording == true { camera?.stopRecording { _ in } }
         side.off()
@@ -308,7 +321,10 @@ final class KeyboardMode: NSObject, ObservableObject {
     private func noteWhy() {
         let why = side.phase == .loading ? "" : cameraLost ? (cameraNote.isEmpty ? "camera: no frames" : cameraNote)
             : camera?.faceFound == false ? camera?.noFaceNote ?? "" : ""
-        for w in [inline, floating] where w.why.text != why { w.why.text = why }
+        for w in [inline, floating] where w.why.text != why {
+            w.why.text = why
+            w.setNeedsLayout()
+        }
     }
 
     private func draw() {
@@ -327,6 +343,10 @@ final class KeyboardMode: NSObject, ObservableObject {
 }
 
 extension KeyboardMode: AVPictureInPictureControllerDelegate {
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ c: AVPictureInPictureController) {
+        MainActor.assumeIsolated { WindowRequest.shared.done() }
+    }
+
     nonisolated func pictureInPictureController(_ c: AVPictureInPictureController,
                                                 restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
         MainActor.assumeIsolated { goingBack = true }
@@ -347,7 +367,8 @@ extension KeyboardMode: AVPictureInPictureControllerDelegate {
     }
 }
 
-/// What the window shows: the mouth as the model sees it (the whole picture
+/// What the window shows, as a low strip over other apps and larger on the
+/// app's own screen: the mouth as the model sees it (the whole picture
 /// while no face is found), and where things are.
 final class LipWindow: UIView {
     let mouth = UIImageView()
@@ -379,6 +400,16 @@ final class LipWindow: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let h = bounds.height
+        layer.borderWidth = h < 100 ? 2 : 4
+        if bounds.width > 2 * h {
+            // The picture at one end, and what it says beside it.
+            mouth.frame = CGRect(x: 2, y: 2, width: h - 4, height: h - 4)
+            let x = h + 4, width = max(0, bounds.width - h - 12), noted = why.text?.isEmpty == false
+            label.frame = CGRect(x: x, y: 4, width: width, height: noted ? h * 0.55 : h - 8)
+            why.frame = CGRect(x: x, y: 4 + h * 0.55, width: width, height: noted ? h * 0.45 - 8 : 0)
+            return
+        }
         let strip = min(34, bounds.height * 0.2)
         mouth.frame = CGRect(x: 4, y: 4, width: max(0, bounds.width - 8), height: max(0, bounds.height - strip - 8))
         why.frame = CGRect(x: 14, y: bounds.height - strip - 30, width: max(0, bounds.width - 28), height: 24)
@@ -406,6 +437,7 @@ struct KeyboardModeView: View {
     @EnvironmentObject var camera: Camera
     @EnvironmentObject var transcriber: Transcriber
     @StateObject private var mode = KeyboardMode()
+    @ObservedObject private var asked = WindowRequest.shared
 
     var body: some View {
         ScrollView {
@@ -420,7 +452,7 @@ struct KeyboardModeView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(mode.isOn ? Color.red : Color.accentColor)
-                .disabled(!mode.isOn && (camera.state != .running || !coach.canType || coach.pending > 0))
+                .disabled(!mode.isOn && !canStart)
                 help
             }
             .padding()
@@ -429,7 +461,14 @@ struct KeyboardModeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { camera.start() }
         .onDisappear { mode.stop() }
+        // The shortcut: as soon as the button could be pressed.
+        .onChange(of: asked.waiting && (mode.isOn || canStart), initial: true) { _, now in
+            guard now else { return }
+            mode.isOn ? mode.show() : mode.start(coach, camera, transcriber)
+        }
     }
+
+    private var canStart: Bool { camera.state == .running && coach.canType && coach.pending == 0 }
 
     @ViewBuilder private var status: some View {
         switch mode.stage {
@@ -457,6 +496,9 @@ struct KeyboardModeView: View {
             Text("פעם אחת, כדי להוסיף את המקלדת:").font(.headline)
             Text("1. הגדרות ← כללי ← מקלדת ← מקלדות ← הוספת מקלדת חדשה ← Silent Speak.")
             Text("2. באותו מסך: Silent Speak ← אפשר גישה מלאה. בלי זה iOS לא נותן למקלדת לדבר עם האפליקציה.")
+            Text("קיצור דרך לחלון:").font(.headline)
+            Text("הגדרות ← כפתור הפעולה ← קיצור דרך ← Silent Speak ← חלון המקלדת. אפשר גם להוסיף אותו למרכז הבקרה או למסך הבית מתוך האפליקציה קיצורי דרך.")
+            Text("האפליקציה תיפתח לרגע, כי iOS מדליק מצלמה רק לאפליקציה פתוחה. אחרי שהחלון עולה, החלק ימינה על הפס שבתחתית המסך כדי לחזור למה שכתבת.")
             Text("המקלדת לא שולחת כלום לאינטרנט ולא שומרת מה שאתה כותב. המצלמה דולקת כל עוד החלון פתוח, ונכבית לבד אחרי \(Int(KeyboardMode.idleMinutes)) דקות בלי שימוש, או כשסוגרים את החלון או נועלים את הטלפון.")
                 .foregroundStyle(.secondary)
         }
