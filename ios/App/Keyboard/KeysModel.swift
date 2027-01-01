@@ -9,8 +9,9 @@ final class KeysModel {
     /// This build can reach the app (LinkStore).
     private(set) var linked = true
     private(set) var globe = false
-    private(set) var page = Keys.Page.hebrew
-    private(set) var letters = Keys.Page.hebrew
+    /// The letters of the last time, as the iPhone's own keyboard opens.
+    private(set) var page = KeysModel.lastLetters
+    private(set) var letters = KeysModel.lastLetters
     enum Shift { case off, once, locked }
     private(set) var shift = Shift.off
     /// The person set it: it stays so until a letter is typed.
@@ -39,6 +40,14 @@ final class KeysModel {
     private var shiftAt = Date.distantPast
     /// A mark was typed since the page of marks was opened: a space goes back.
     private var marked = false
+
+    private static let lettersKey = "letters"
+    private static var lastLetters: Keys.Page {
+        UserDefaults.standard.string(forKey: lettersKey) == Tongue.english.rawValue ? .english : .hebrew
+    }
+    private var tongue: Tongue { letters == .english ? .english : .hebrew }
+    /// The app is told of other letters once they stay.
+    private var telling: Timer?
 
     private var proxy: UITextDocumentProxy? { keyboard?.textDocumentProxy }
     private var before: String? { proxy?.documentContextBeforeInput }
@@ -129,12 +138,13 @@ final class KeysModel {
     func appear(fullAccess: Bool, globe: Bool) {
         self.fullAccess = fullAccess
         self.globe = globe
+        keyboard?.primaryLanguage = letters == .hebrew ? "he" : "en-US"
         defer { textChanged() }
         guard fullAccess, bell == nil else { return }
         store = LinkStore()
         linked = store != nil
         guard let store else { return }
-        side = KeySide()
+        side = KeySide(tongue: tongue)
         bell = store.listen(to: .session) { [weak self] in
             MainActor.assumeIsolated { self?.hear() }
         }
@@ -148,6 +158,8 @@ final class KeysModel {
         if let open = side.open { send(side.done(open, typed: false, now: Date())) }
         clock?.invalidate()
         clock = nil
+        telling?.invalidate()
+        telling = nil
         bell = nil
         store = nil
         forgetReading()
@@ -167,6 +179,7 @@ final class KeysModel {
         forgetReading()
         asked = true
         guard fullAccess, linked else { return changed() }
+        tellLetters(ask: false)
         guard side.show != .away else { return openApp() }
         let ask = side.tap(now: Date())
         if ask.what == .start { box = boxNow }
@@ -197,7 +210,11 @@ final class KeysModel {
     private func hear() {
         guard let s = store?.read(.session).flatMap(Link.session) else { return }
         defer { changed() }
-        guard let (clip, texts) = side.heard(s, now: Date()) else { return }
+        guard let (clip, texts) = side.heard(s, now: Date()) else {
+            // The button was pressed, and the camera comes on only with the app in front.
+            if side.reopens, asked { openApp() }
+            return
+        }
         send(side.done(clip, typed: true, now: Date()))
         // Another box than the one it was said for: offered, not typed.
         read = texts
@@ -333,8 +350,22 @@ final class KeysModel {
         shift = .off
         shifted = false
         keyboard?.primaryLanguage = letters == .hebrew ? "he" : "en-US"
+        UserDefaults.standard.set(tongue.rawValue, forKey: Self.lettersKey)
+        telling?.invalidate()
+        telling = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tellLetters(ask: true) }
+        }
         loadWords()
         turn(to: letters)
+    }
+
+    /// Whoever reads in the app goes by the letters here: it is told of others
+    /// ahead (`ask`), to have the model ready, or with what is asked next.
+    private func tellLetters(ask: Bool) {
+        telling?.invalidate()
+        telling = nil
+        if let hello = side.turned(to: tongue, now: Date()), ask { send(hello) }
+        changed()
     }
 
     func turnNumbers() { turn(to: page == letters ? .numbers : letters) }

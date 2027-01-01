@@ -227,8 +227,15 @@ not use the GPU), and the keyboard types it and offers the next likeliest. The
 two leave each other one small item in a Keychain group that only they are signed
 for (`App/Shared/LinkStore.swift`); what each does with it is in
 `LipKit/Sources/LipLink`, tested without a phone. A text is deleted once typed,
-or after a minute. The camera goes off when the window is closed, when the phone
-is locked, and after 15 minutes without use. iOS also refuses an app in
+or after a minute. Who reads goes by the
+keyboard's letters: each ask says their language, and the app loads that language's
+reader in place of the other. The window is up before the reader is loaded, so the
+person can go straight back, and it stays until they close it: when the phone is
+locked, and after 15 minutes without use, only the camera and the microphone go off,
+and the mouth button turns them on again. If iOS refuses that behind another app,
+the keyboard opens the app for it. iOS gives no way to open such a window, or to
+turn a camera on without one, from another app, nor (since 26.4) to send the person
+back by itself. iOS also refuses an app in
 the background some of the ways to find a face: `FaceFinder.swift` tries several,
 and while there is no face the window shows the camera's picture with the way in
 use and what the others said. A camera that iOS stopped, or that

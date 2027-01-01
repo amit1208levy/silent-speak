@@ -154,6 +154,7 @@ final class BarView: UIView {
             case .tooShort: return "קצר מדי. נסה שוב"
             case .notRead: return "לא הצלחתי לקרוא. נסה שוב"
             case .noCamera: return "המצלמה תפוסה. נסה שוב"
+            case .noReader: return "אין באפליקציה מודל שקורא בשפה הזאת"
             case nil: return nil
             }
         }

@@ -1043,9 +1043,10 @@ final class Coach: ObservableObject {
         return try await alone { try stock.read(f) }
     }
 
-    /// Runs MLX work on the CPU while the app is not in front, else on the GPU.
+    /// Runs MLX work on the CPU while the app is not in front, or the keyboard
+    /// mode is on, else on the GPU.
     private func onDevice<R>(_ body: () -> R) -> R {
-        away.isSet ? Device.withDefaultDevice(.cpu, body) : body()
+        away.isSet || Compute.onlyCPU ? Device.withDefaultDevice(.cpu, body) : body()
     }
 
     // MARK: free reading

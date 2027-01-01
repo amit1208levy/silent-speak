@@ -363,6 +363,12 @@ private final class Counter: @unchecked Sendable {
         Compute.clearStaleErrors(gpu: false)
         let w = Device.withDefaultDevice(.cpu) { (MLXArray([1, 2, 3] as [Float]) * 3).sum().item(Float.self) }
         #expect(w == 18)
+        // In the keyboard mode nothing goes to the GPU, also in front.
+        #expect(!Compute.onlyCPU)
+        Compute.onlyCPU = true
+        let device = Compute.run { Device.defaultDevice().deviceType }
+        Compute.onlyCPU = false
+        #expect(device == .cpu)
     }
 
     @Test func mouthScaleFindsAWrongCrop() throws {

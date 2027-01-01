@@ -35,23 +35,29 @@ struct SilentSpeakShortcuts: AppShortcutsProvider {
 final class WindowRequest: ObservableObject {
     static let shared = WindowRequest()
     @Published private(set) var waiting = false
+    /// The keyboard's letters, when it was the one to ask.
+    private(set) var tongue: Tongue?
 
     /// Asks, and waits until the window is up, or cannot be, or for as long as
     /// a shortcut may take.
     func open() async {
         waiting = true
         for _ in 0..<100 where waiting { try? await Task.sleep(nanoseconds: 200_000_000) }
-        waiting = false
+        done()
     }
 
-    func done() { waiting = false }
+    func done() {
+        waiting = false
+        tongue = nil
+    }
 
     /// The keyboard opened the app. Another app may open the same link, so it
     /// counts only with what the keyboard has just left in the store, once.
     func opened(by url: URL) {
         guard let link = LinkStore.link, url.scheme?.lowercased() == link.scheme?.lowercased(),
-              let store = LinkStore(), Link.opens(store.read(.ask), now: Date()) else { return }
+              let store = LinkStore(), let ask = Link.opens(store.read(.ask), now: Date()) else { return }
         store.delete(.ask)
+        tongue = ask.tongue
         Task { await open() }
     }
 }
