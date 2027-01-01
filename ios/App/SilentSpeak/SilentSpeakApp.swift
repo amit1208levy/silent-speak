@@ -72,6 +72,8 @@ struct SilentSpeakApp: App {
 /// the Training tab jumped back to the camera).
 struct Tabs: View {
     @SceneStorage("tab") private var tab = 0
+    @EnvironmentObject private var camera: Camera
+    @ObservedObject private var window = WindowRequest.shared
 
     var body: some View {
         TabView(selection: $tab) {
@@ -84,6 +86,11 @@ struct Tabs: View {
             NavigationStack { KeyboardModeView() }
                 .tabItem { Label("מקלדת", systemImage: "keyboard") }
                 .tag(2)
+        }
+        .onChange(of: window.waiting, initial: true) { _, waiting in
+            guard waiting else { return }
+            // Not over something that is being recorded.
+            if camera.recording, !camera.keepsOn { window.done() } else { tab = 2 }
         }
     }
 }

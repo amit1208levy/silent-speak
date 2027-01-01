@@ -227,9 +227,34 @@ not use the GPU), and the keyboard types it and offers the next likeliest. The
 two leave each other one small item in a Keychain group that only they are signed
 for (`App/Shared/LinkStore.swift`); what each does with it is in
 `LipKit/Sources/LipLink`, tested without a phone. A text is deleted once typed,
-or after a minute. The camera goes off when the window is closed, when the phone
-is locked, and after 15 minutes without use. The keyboard needs "full access",
-without which iOS keeps it from its app, and has no code for the network.
+or after a minute. Who reads goes by the
+keyboard's letters: each ask says their language, and the app loads that language's
+reader in place of the other. The window is up before the reader is loaded, so the
+person can go straight back, and it stays until they close it: when the phone is
+locked, and after 15 minutes without use, only the camera and the microphone go off,
+and the mouth button turns them on again. If iOS refuses that behind another app,
+the keyboard opens the app for it. iOS gives no way to open such a window, or to
+turn a camera on without one, from another app, nor (since 26.4) to send the person
+back by itself. iOS also refuses an app in
+the background some of the ways to find a face: `FaceFinder.swift` tries several,
+and while there is no face the window shows the camera's picture with the way in
+use and what the others said. A camera that iOS stopped, or that
+sends only black, is said there too, and one that stopped is started again. A shortcut
+(`WindowShortcut.swift`) opens the app and that window. So does the keyboard's mouth
+button while there is no window: it opens the app by a link that counts only with what
+the keyboard has just left in their Keychain group, so other apps cannot use it. With the whisper option
+the microphone is on too, and a clip is read from its sound and the lips together,
+as in the test mode; until the transcriber is ready, by the lips alone. The
+keyboard needs "full access", without which iOS keeps it from its app, and has no
+code for the network.
+
+The keys are laid out as the iPhone's own (`Board.swift`, measured on iOS 27), and
+click when iOS's keyboard clicks are on. iOS gives a keyboard neither Apple's
+corrections nor its next words, so both are the app's: `Speller.swift` knows the
+word lists in `sentences/` and corrects a word that is one likely slip away from
+a far commoner one, and `Typist.swift` does it as a word ends, with the word as
+typed offered back. Names come from iOS's own list for keyboards. All of it is
+in memory while the keyboard is up, and nothing typed is kept.
 
 How a recording flows: the camera (30 frames a second, upright, not
 mirrored) gives grey frames and Vision's face regions, reduced to four points

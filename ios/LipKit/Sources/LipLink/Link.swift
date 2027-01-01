@@ -7,10 +7,16 @@ import Foundation
 // size, its age and whom it is about before anything is done with it.
 // Without MLX, since iOS gives a keyboard little memory.
 
+/// The language of the keyboard's letters, and so of what is said to it.
+public enum Tongue: String, Codable, Sendable {
+    case hebrew = "he", english = "en"
+}
+
 /// What the keyboard asks of the app.
 public struct Ask: Codable, Equatable, Sendable {
     public enum What: String, Codable, Sendable {
-        /// Is the keyboard mode on?
+        /// Is the keyboard mode on? And these are the letters now: whoever
+        /// reads their language is loaded.
         case hello
         /// Record a clip, as soon as the mouth is seen well.
         case start
@@ -20,16 +26,21 @@ public struct Ask: Codable, Equatable, Sendable {
         case cancel
         /// Its text was typed, and may be deleted.
         case taken
+        /// The person pressed the button with the mode off: open the window.
+        /// The app is opened with it, and looks for this (Link.opens).
+        case open
     }
     public let what: What
     /// The clip it is about; made anew by each start.
     public let clip: UUID
     public let at: Date
+    public let tongue: Tongue?
 
-    public init(_ what: What, _ clip: UUID, at: Date) {
+    public init(_ what: What, _ clip: UUID, at: Date, tongue: Tongue? = nil) {
         self.what = what
         self.clip = clip
         self.at = at
+        self.tongue = tongue
     }
 }
 
@@ -41,8 +52,11 @@ public struct Session: Codable, Equatable, Sendable {
         case noMouth
         case tooShort
         case notRead
-        /// Another app took the camera, or iOS stopped it.
+        /// Another app took the camera, or iOS stopped it. With the phase off:
+        /// it can be turned on again only with the app in front.
         case noCamera
+        /// Nothing reads the keyboard's language.
+        case noReader
     }
     public var phase: Phase
     /// The clip that the phase, the texts or the problem are about.
@@ -82,6 +96,17 @@ public enum Link {
         return s
     }
 
+    /// How long the app may take to come up after the keyboard opened it.
+    static let opening = 20.0
+
+    /// What the keyboard left, if it is that it has just opened the app for
+    /// the window. Any app can open this one by its link, so a link alone
+    /// turns no camera on.
+    public static func opens(_ data: Data?, now: Date) -> Ask? {
+        guard let ask = data.flatMap(ask), ask.what == .open else { return nil }
+        return abs(now.timeIntervalSince(ask.at)) < opening ? ask : nil
+    }
+
     /// Texts fit to be typed: a line each, no control characters, none twice.
     public static func clean(_ texts: [String]) -> [String] {
         var seen = Set<String>()
@@ -117,8 +142,18 @@ public struct AppSide: Sendable {
     private var problem: Session.Problem?
     private var readAt: Date?
     private var last: Ask?
+    /// The language that is read, and that of the keyboard's letters now.
+    public private(set) var tongue: Tongue?
+    private var wanted: Tongue?
+    /// Languages that nothing reads.
+    private let unread: Set<Tongue>
+    /// A clip was asked for in another language than is read.
+    private var mustTurn = false
 
-    public init() {}
+    public init(tongue: Tongue? = nil, unread: Set<Tongue> = []) {
+        self.tongue = tongue
+        self.unread = unread
+    }
 
     public func session(now: Date) -> Session {
         Session(phase: phase, clip: clip, texts: texts, problem: problem, after: last, at: now)
@@ -128,11 +163,23 @@ public struct AppSide: Sendable {
         // The same ask is heard more than once, and others may ring the bell.
         guard abs(now.timeIntervalSince(ask.at)) < Self.fresh, ask != last else { return nil }
         last = ask
+        if let t = ask.tongue { wanted = t }
         switch ask.what {
-        case .hello:
+        case .hello, .open:
             return .tell
         case .start:
             guard phase != .off, phase != .loading else { return .tell }
+            if let wanted, wanted != tongue {
+                // Not read by another language's model.
+                let busy = phase == .waiting || phase == .recording
+                if unread.contains(wanted) {
+                    settle(.ready, ask.clip, problem: .noReader)
+                } else {
+                    settle(.loading, nil)
+                    mustTurn = true
+                }
+                return busy ? .drop : .tell
+            }
             settle(.waiting, ask.clip)
             return .begin
         case .stop:
@@ -153,7 +200,19 @@ public struct AppSide: Sendable {
     }
 
     /// A model is in memory and the camera runs.
-    public mutating func ready() { if phase == .loading { settle(.ready, nil) } }
+    public mutating func ready() { if phase == .loading, !mustTurn { settle(.ready, nil) } }
+
+    /// The language whose model is to be loaded now, if the keyboard's letters
+    /// are of another than is read: said once, and not in the middle of a clip.
+    public mutating func turns() -> Tongue? {
+        guard let wanted, wanted != tongue, !unread.contains(wanted),
+              mustTurn || phase == .ready && texts.isEmpty else { return nil }
+        tongue = wanted
+        mustTurn = false
+        settle(.loading, nil)
+        return wanted
+    }
+
     /// The clip has begun.
     public mutating func began() { if phase == .waiting { settle(.recording, clip) } }
     /// It reached its longest: it is over, as after a stop. False when there is none.
@@ -188,6 +247,10 @@ public struct AppSide: Sendable {
 
     public mutating func off() { settle(.off, nil) }
 
+    /// Off in the middle of a clip that was asked for, since the camera did not
+    /// come on: the keyboard opens the app again for it.
+    public mutating func gone() { settle(.off, clip, problem: .noCamera) }
+
     private mutating func settle(_ phase: Session.Phase, _ clip: UUID?, problem: Session.Problem? = nil) {
         self.phase = phase
         self.clip = clip
@@ -212,10 +275,22 @@ public struct KeySide: Sendable {
     /// What the app has not answered yet.
     private var asked: Ask?
     private var readingSince: Date?
+    /// The language of the letters now; the app is told with whatever is asked.
+    public private(set) var tongue: Tongue?
+    /// The app went off over a clip that was asked for here (AppSide.gone).
+    public private(set) var reopens = false
 
-    public init() {}
+    public init(tongue: Tongue? = nil) { self.tongue = tongue }
 
     public mutating func hello(now: Date) -> Ask { ask(.hello, UUID(), now) }
+
+    /// The letters are of another language. The app is told at once, to have
+    /// its model ready, but for a clip that is going on.
+    public mutating func turned(to tongue: Tongue, now: Date) -> Ask? {
+        guard tongue != self.tongue else { return nil }
+        self.tongue = tongue
+        return show == .ready || show == .loading || show == .checking ? hello(now: now) : nil
+    }
 
     /// The button: start, then stop; a clip that is being read is let go of.
     public mutating func tap(now: Date) -> Ask {
@@ -239,6 +314,10 @@ public struct KeySide: Sendable {
         }
     }
 
+    /// The app is about to be opened for its window. It answers nothing until
+    /// the window is up, so nothing is waited for.
+    public func opening(now: Date) -> Ask { Ask(.open, UUID(), at: now, tongue: tongue) }
+
     /// The text of a clip was typed, or the keyboard went away with one open.
     public mutating func done(_ clip: UUID, typed: Bool, now: Date) -> Ask {
         if self.clip == clip { self.clip = nil }
@@ -255,7 +334,8 @@ public struct KeySide: Sendable {
         if let asked, s.after != asked { return nil }
         asked = nil
         let mine = clip != nil && s.clip == clip
-        if !mine { clip = nil }
+        reopens = mine && s.phase == .off && s.problem == .noCamera
+        if !mine || s.phase == .off { clip = nil }
         switch s.phase {
         case .off: show = .away
         case .loading: show = .loading
@@ -283,7 +363,7 @@ public struct KeySide: Sendable {
     }
 
     private mutating func ask(_ what: Ask.What, _ clip: UUID, _ now: Date) -> Ask {
-        let a = Ask(what, clip, at: now)
+        let a = Ask(what, clip, at: now, tongue: tongue)
         asked = a
         return a
     }

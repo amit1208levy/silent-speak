@@ -71,6 +71,9 @@ final class DeepModels: ObservableObject {
 
     static var isBundled: Bool { parts != nil }
 
+    /// One of them was chosen to read, whatever language the app is in now.
+    static var wasChosen: Bool { isBundled && UserDefaults.standard.string(forKey: choiceKey) != nil }
+
     init(vault: Vault, pronouncer: Pronouncer, refused: @escaping @MainActor () -> Void) {
         self.vault = vault
         self.pronouncer = pronouncer

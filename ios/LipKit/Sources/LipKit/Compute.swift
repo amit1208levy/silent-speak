@@ -12,6 +12,7 @@ public enum Compute {
     private final class State: @unchecked Sendable {
         let lock = NSLock()
         var background = false
+        var cpuOnly = false
     }
     private static let state = State()
 
@@ -21,10 +22,18 @@ public enum Compute {
         set { state.lock.withLock { state.background = newValue } }
     }
 
+    /// Set by the app while the person may leave it at any moment with a model
+    /// being loaded or reading (the keyboard mode): nothing uses the GPU then,
+    /// also in front, and what is loaded meanwhile never does.
+    public static var onlyCPU: Bool {
+        get { state.lock.withLock { state.cpuOnly } }
+        set { state.lock.withLock { state.cpuOnly = newValue } }
+    }
+
     /// Runs body on the CPU while in the background, otherwise on the
     /// enclosing default device (an enclosing CPU choice is kept).
     public static func run<R>(_ body: () throws -> R) rethrows -> R {
-        inBackground ? try Device.withDefaultDevice(.cpu, body) : try body()
+        inBackground || onlyCPU ? try Device.withDefaultDevice(.cpu, body) : try body()
     }
 
     /// The same, for a network that may not use the GPU at all (see check).
@@ -39,7 +48,7 @@ public enum Compute {
     /// screen).
     static func check(_ passes: () throws -> Bool) throws -> Bool {
         do {
-            if try run(passes) { return true }
+            if !onlyCPU, try run(passes) { return true }
         } catch where !isBackgroundRefusal(error.localizedDescription) {}
         guard try run(gpu: false, passes) else { throw ModelError.badFile }
         return false

@@ -99,6 +99,14 @@ targets:
         # behind the floating window of an app with calls ("voip").
         UIBackgroundModes: [voip, audio]
         LipLinkGroup: ${TEAM_ID}.${BUNDLE_ID}.link
+        # The link by which the keyboard opens the app for its window. It
+        # carries nothing, and counts only with what the keyboard left in the
+        # Keychain group (WindowShortcut.swift).
+        LipLinkScheme: ${BUNDLE_ID}
+        CFBundleURLTypes:
+          - CFBundleURLName: ${BUNDLE_ID}
+            CFBundleTypeRole: None
+            CFBundleURLSchemes: ["${BUNDLE_ID}"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${BUNDLE_ID}
@@ -121,6 +129,15 @@ targets:
     sources:
       - path: Keyboard
       - path: Shared
+      # The words that it offers and corrects by.
+      - path: ../../sentences/he.txt
+        buildPhase: resources
+      - path: ../../sentences/en.txt
+        buildPhase: resources
+      - path: ../../sentences/he_words.txt
+        buildPhase: resources
+      - path: ../../sentences/en_words.txt
+        buildPhase: resources
     dependencies:
       - package: LipKit
         product: LipLink
@@ -133,6 +150,7 @@ targets:
         # The Keychain group through which it and the app talk (LinkStore),
         # which both are signed for (scripts/testflight.sh).
         LipLinkGroup: ${TEAM_ID}.${BUNDLE_ID}.link
+        LipLinkScheme: ${BUNDLE_ID}
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardController

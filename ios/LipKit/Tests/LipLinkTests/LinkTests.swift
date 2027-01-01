@@ -47,6 +47,24 @@ struct LinkTests {
         #expect(p.typed.count == 1)
     }
 
+    /// The app opens its window only for what its keyboard has just left.
+    @Test func theKeyboardOpensTheWindow() {
+        let key = KeySide(), now = Date(timeIntervalSince1970: 1_000_000)
+        let left = Link.data(key.opening(now: now))
+        #expect(Link.opens(left, now: now + 8) != nil)
+        #expect(Link.opens(left, now: now + 60) == nil && Link.opens(left, now: now - 60) == nil)
+        #expect(Link.opens(nil, now: now) == nil && Link.opens(Data("{}".utf8), now: now) == nil)
+        #expect(Link.opens(Link.data(KeySide(tongue: .english).opening(now: now)), now: now)?.tongue == .english)
+        var other = KeySide()
+        #expect(Link.opens(Link.data(other.hello(now: now)), now: now) == nil)
+        #expect(Link.opens(Link.data(other.tap(now: now)), now: now) == nil)
+        // An app whose mode is on after all only says where it is.
+        var app = AppSide()
+        app.ready()
+        let act = app.take(key.opening(now: now), now: now)
+        #expect(act == .tell && app.phase == .ready)
+    }
+
     @Test func anAppThatIsNotThere() {
         var key = KeySide()
         let now = Date(timeIntervalSince1970: 1_000_000)
@@ -77,6 +95,78 @@ struct LinkTests {
         #expect(p.key.show == .away)
         p.tap()
         #expect(p.key.show == .away && p.acts.last == .tell)
+    }
+
+    /// Who reads goes by the keyboard's letters.
+    @Test func theLettersChooseWhoReads() {
+        var p = Pair()
+        p.app = AppSide(tongue: .hebrew)
+        p.key = KeySide(tongue: .hebrew)
+        p.app.ready()
+        p.send(p.key.hello(now: p.now))
+        let same = p.app.turns()
+        #expect(same == nil && p.key.show == .ready)
+        // The letters change: its model is loaded before anything is said.
+        p.now += 1
+        let told = p.key.turned(to: .english, now: p.now), again = p.key.turned(to: .english, now: p.now)
+        #expect(again == nil)
+        p.send(told!)
+        let turned = p.app.turns(), twice = p.app.turns()
+        #expect(turned == .english && twice == nil && p.app.phase == .loading)
+        p.app.ready(); p.tell()
+        #expect(p.key.show == .ready && p.app.tongue == .english)
+        // In the middle of a clip the letters change nothing of it.
+        p.tap(); p.app.began(); p.tell()
+        let quiet = p.key.turned(to: .hebrew, now: p.now)
+        #expect(quiet == nil)
+        p.tap()
+        #expect(p.app.phase == .reading)
+        p.app.read(["hello"], p.app.clip, now: p.now)
+        let early = p.app.turns()                             // not before it is typed
+        #expect(early == nil)
+        p.tell()
+        #expect(p.typed == [["hello"]])
+        let after = p.app.turns()
+        #expect(after == .hebrew)
+    }
+
+    @Test func aClipInAnotherLanguageWaitsForItsModel() {
+        var p = Pair()
+        p.app = AppSide(tongue: .hebrew)
+        p.app.ready()
+        p.key = KeySide(tongue: .english)
+        p.tap()
+        #expect(p.acts == [.tell] && p.key.show == .loading)
+        p.app.ready()                                         // the other's model is not enough
+        #expect(p.app.phase == .loading)
+        let turned = p.app.turns()
+        p.app.ready(); p.tell()
+        #expect(turned == .english && p.key.show == .ready)
+        p.tap()
+        #expect(p.acts.last == .begin)
+    }
+
+    @Test func aLanguageThatNothingReads() {
+        var p = Pair()
+        p.app = AppSide(tongue: .hebrew, unread: [.english])
+        p.key = KeySide(tongue: .english)
+        p.app.ready()
+        p.tap()
+        let turned = p.app.turns()
+        #expect(turned == nil && p.key.problem == .noReader && p.key.show == .ready)
+    }
+
+    /// The camera rested and iOS would not turn it on again behind another app.
+    @Test func aCameraThatDoesNotWake() {
+        var p = Pair.on()
+        p.tap()
+        p.app.gone(); p.tell()
+        #expect(p.key.show == .away && p.key.reopens && p.key.open == nil)
+        // Closed by the person: nothing opens by itself.
+        p = Pair.on()
+        p.tap()
+        p.app.off(); p.tell()
+        #expect(p.key.show == .away && !p.key.reopens)
     }
 
     @Test func aStopBeforeTheMouthIsSeen() {

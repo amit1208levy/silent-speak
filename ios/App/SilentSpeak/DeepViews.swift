@@ -46,7 +46,7 @@ struct OpensModels: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onOpenURL { url in
-                guard url.isFileURL else { return }
+                guard url.isFileURL else { return WindowRequest.shared.opened(by: url) }
                 Task { await coaches.open(url, transcriber: transcriber) }
             }
             .overlay(alignment: .top) {

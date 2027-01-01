@@ -68,7 +68,7 @@ sign() {                                                      # sign PATH BUNDLE
 sign "$app/PlugIns/SilentSpeakKeyboard.appex" "$BUNDLE_ID.keyboard"
 sign "$app" "$BUNDLE_ID"
 
-cat > "$work/export.plist" <<PLIST
+cat > "$work/options.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -81,7 +81,7 @@ cat > "$work/export.plist" <<PLIST
 PLIST
 
 export_to() {                                                 # export_to export|upload
-  sed "s/DESTINATION/$1/" "$work/export.plist" > "$work/$1.plist"
+  sed "s/DESTINATION/$1/" "$work/options.plist" > "$work/$1.plist"
   xcodebuild -exportArchive -archivePath "$work/SilentSpeak.xcarchive" \
     -exportOptionsPlist "$work/$1.plist" -exportPath "$work/$1" "${auth[@]}"
 }
@@ -93,7 +93,7 @@ rm -rf "$work/signed"
 unzip -q "$work"/export/*.ipa -d "$work/signed"
 signed="$work/signed/Payload/SilentSpeak.app"
 for bundle in "$signed" "$signed/PlugIns/SilentSpeakKeyboard.appex"; do
-  if ! codesign -d --entitlements - --xml "$bundle" 2>/dev/null | grep -qF "<string>$link</string>"; then
+  if ! codesign -d --entitlements - --xml "$bundle" 2>/dev/null | grep -F "<string>$link</string>" > /dev/null; then
     echo "::error::$(basename "$bundle") was not signed for the keyboard's link; nothing was uploaded." >&2
     exit 1
   fi
